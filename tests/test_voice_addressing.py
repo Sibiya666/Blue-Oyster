@@ -31,3 +31,20 @@ def test_ambiguous_voice_decision_fails_closed(http,value):
     http.replies.append((200,result(value),'application/json'))
     with pytest.raises(VoiceAPIError):
         asyncio.run(http.api.reply('Привет',[],voice_context={}))
+
+
+@pytest.mark.parametrize('addressed', [True, False])
+def test_separate_address_check_never_generates_answer(http, addressed):
+    http.replies.append((200,result({'addressed': addressed}),'application/json'))
+    assert asyncio.run(http.api.addressed('Дракония, привет', [], voice_context={'bot_names':['Дракония']})) is addressed
+    body = http.calls[0][1]['json']
+    assert body['max_tokens'] <= 256 and body['temperature'] == 0
+    assert body['response_format'] == {'type':'json_object'}
+    assert 'Не генерируй ответ' in body['messages'][0]['content']
+
+
+@pytest.mark.parametrize('value', [{}, {'addressed':'true'}, {'addressed':None}, []])
+def test_separate_address_check_rejects_ambiguous_decisions(http, value):
+    http.replies.append((200,result(value),'application/json'))
+    with pytest.raises(VoiceAPIError):
+        asyncio.run(http.api.addressed('Привет', [], voice_context={}))
