@@ -23,7 +23,7 @@ def test_guest_in_joined_channel_can_speak_but_cannot_manage(tmp_path):
         await r.controller.join(r.guild, r.member)
         session = r.controller.session
         await session.respond(77, b'pcm')
-        assert len(r.client.sources) == 1
+        assert len(r.client.sources) == 2
         await r.controller.leave(r.guild, guest)
         assert r.controller.session is session
         r.channel.members = [guest]
@@ -36,8 +36,8 @@ def test_guest_in_joined_channel_can_speak_but_cannot_manage(tmp_path):
 def test_unaddressed_speech_never_reaches_tts_or_memory(tmp_path):
     r = runtime(tmp_path)
     contexts = []
-    async def skip(text, history, *, voice_context): contexts.append(voice_context); return None
-    r.controller.api.reply = skip
+    async def skip(text, history, *, voice_context): contexts.append(voice_context); return False
+    r.controller.api.addressed = skip
     async def run():
         await r.controller.join(r.guild, r.member)
         session = r.controller.session
