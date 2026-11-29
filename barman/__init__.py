@@ -266,13 +266,17 @@ def register(ctx) -> None:
         for cmd in commands:
             cmd.default_permissions, cmd.guild_only = mod_perms, True
             bot.tree.add_command(cmd, override=True)
-        # Voice has its own explicit allowlists; it does not require Manage Roles.
+        # Voice is published only in its scope guild, independently of role permissions.
         from .voice_runtime import voice_commands
-        for cmd in voice_commands(bot, env, home):
-            bot.tree.add_command(cmd, override=True)
-            commands.append(cmd)
+        from .voice_registration import sync_voice_commands
+        voice = voice_commands(bot, env, home)
         import asyncio
-        task = asyncio.get_running_loop().create_task(sync_app_commands(bot, commands, adapter))
+
+        async def sync_commands():
+            await sync_app_commands(bot, commands, adapter)
+            await sync_voice_commands(bot, voice, env)
+
+        task = asyncio.get_running_loop().create_task(sync_commands())
         _tasks.add(task)  # держим ссылку, иначе задачу может собрать GC
         task.add_done_callback(_tasks.discard)
 

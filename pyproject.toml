@@ -10,7 +10,7 @@ dev = ["pytest>=8", "Pillow>=10"]
 voice = [
     "aiohttp>=3.9,<4",
     "discord.py[voice]==2.7.1",
-    "davey>=0.2,<1",
+    "davey==0.1.6",
     "discord-ext-voice-recv-dave @ git+https://github.com/jstewart0788/discord-ext-voice-recv-dave.git@78fcb434a3484f2abf54cf89e80e86b651e5c28d",
 ]
 screenshots = [
