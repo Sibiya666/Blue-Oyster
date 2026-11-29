@@ -36,7 +36,8 @@ def parse_settings(env) -> VoiceSettings | None:
         return frozenset(map(int, parts))
 
     try:
-        users = ids(env.get('BARMAN_VOICE_USERS', ''))
+        # These IDs control joining/leaving; speakers are SDK members of the channel.
+        users = ids(env.get('BARMAN_VOICE_MANAGERS', env.get('BARMAN_VOICE_USERS', '')))
         channels = ids(env.get('BARMAN_VOICE_CHANNELS', ''))
         scope = ids(env.get('BARMAN_SCOPE_CHANNEL') or env.get('BARMAN_ROLES_CHANNEL', ''))
         fmt = env.get('BARMAN_VOICE_TTS_FORMAT', 'wav')

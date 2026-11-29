@@ -13,6 +13,8 @@ import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from .identity import SELF_REFERENCE_RULE
+
 log = logging.getLogger(__name__)
 _tasks: set = set()
 _URL = re.compile(r"https?://[^\s<>\[\]()]+", re.I)
@@ -40,7 +42,7 @@ class ChatPolicy:
                     and str(author.id) in self.allowed_users.split(","))
 
 
-RULES = '''Отвечай по-русски максимум двумя короткими предложениями, до 300 символов.
+RULES = SELF_REFERENCE_RULE + '\n' + '''Отвечай по-русски максимум двумя короткими предложениями, до 300 символов.
 В информационном запросе главное — полезный ответ по существу. Личность задаёт только тон:
 её запреты справок/пересказов и лимит десяти слов не применяются к поиску фактов.
 Не трать предложение на колкость или отказ пересказывать вместо нужной информации.

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .digest import sanitize
+from .identity import SELF_REFERENCE_RULE
 
 DEFAULT_CHANCE = 0.1
 DEFAULT_COOLDOWN_MIN = 60
@@ -107,7 +108,7 @@ CONVERSATION_TASK = ("На ограниченное время тебе разр
 def build_messages(soul: str, author: str, target: str, context: list[tuple[str, str]], *, conversational: bool = False) -> list[dict]:
     """Личность бармена — системой; канал — данными (из них ничего не выполняем)."""
     ctx = "\n".join(f"{name}: {sanitize(text, 300)}" for name, text in context[-8:])
-    return [{"role": "system", "content": soul},
+    return [{"role": "system", "content": soul + "\n" + SELF_REFERENCE_RULE},
             {"role": "user", "content": (CONVERSATION_TASK if conversational else TASK).format(author=author, target=sanitize(target, 600), context=ctx)}]
 
 

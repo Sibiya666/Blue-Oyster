@@ -39,7 +39,7 @@ def runtime(tmp_path, *, api=None):
     bot.add_listener = lambda fn, name: bot.listeners.update({name: fn})
     calls = []
     async def transcribe(wav): calls.append('stt'); return 'Привет'
-    async def reply(text, history): calls.append(('chat', history)); return 'Здравствуй!'
+    async def reply(text, history, **kwargs): calls.append(('chat', history)); return 'Здравствуй!'
     async def speak(text): calls.append('tts'); return b'wave'
     api = api or NS(transcribe=transcribe, reply=reply, speak=speak)
 
