@@ -1,0 +1,13 @@
+# Optional image. Build from repository root; the normal deploy never enables voice.
+# BASE_IMAGE may be the existing OCR image to preserve its capabilities.
+ARG BASE_IMAGE=barman-hermes-base:local
+FROM ${BASE_IMAGE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libopus0 git \
+    && rm -rf /var/lib/apt/lists/*
+COPY pyproject.toml /tmp/barman-voice/pyproject.toml
+COPY barman /tmp/barman-voice/barman
+RUN python3 -m ensurepip && python3 -m pip install --no-cache-dir '/tmp/barman-voice[voice]' \
+    && rm -rf /tmp/barman-voice
+RUN python3 -c 'from discord.ext import voice_recv; import davey; assert voice_recv.opus.has_dave'
+USER 10000:10000
