@@ -5,6 +5,8 @@ import asyncio
 import io
 import inspect
 import logging
+import math
+import struct
 from pathlib import Path
 import time
 
@@ -80,6 +82,39 @@ class VoiceSession:
                 # One turn at a time. Overlapping speakers are never mixed or queued.
                 await self.respond(*turns[0])
 
+    async def acknowledge(self, uid):
+        """A local 180ms chime; no provider request or saved audio."""
+        if not self.valid(uid):
+            return
+        frames = bytearray()
+        count = 8640  # 48 kHz, stereo signed 16-bit PCM.
+        for i in range(count):
+            envelope = min(1.0, i / 480, (count - 1 - i) / 960)
+            sample = round(2600 * envelope * math.sin(2 * math.pi * 880 * i / 48000))
+            frames.extend(struct.pack('<hh', sample, sample))
+        source = self.controller.discord.PCMAudio(io.BytesIO(frames))
+        loop = asyncio.get_running_loop()
+        done = loop.create_future()
+
+        def finish(error):
+            def resolve():
+                if not done.done():
+                    if error:
+                        done.set_exception(RuntimeError('voice_cue_failed'))
+                    else:
+                        done.set_result(None)
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(resolve)
+
+        try:
+            self.client.play(source, after=finish)
+            await asyncio.wait_for(done, timeout=3)
+        finally:
+            try:
+                getattr(self.client, 'stop_playing', self.client.stop)()
+            finally:
+                source.cleanup()
+
     async def respond(self, uid, pcm):
         if self.busy or not self.valid(uid):
             return
@@ -92,7 +127,19 @@ class VoiceSession:
                 text = await self.api.transcribe(pcm_wav(pcm))
                 if not self.valid(uid):
                     return
-                answer = await self.api.reply(text, self.memory.history(key), voice_context=self.attention_context(uid))
+                addressed = await self.api.addressed(text, self.memory.history(key),
+                                                     voice_context=self.attention_context(uid))
+                if addressed is not True:
+                    return
+                if not self.valid(uid):
+                    return
+                try:
+                    await self.acknowledge(uid)
+                except Exception:
+                    log.warning('barman: voice cue failed')
+                if not self.valid(uid):
+                    return
+                answer = await self.api.reply(text, self.memory.history(key))
                 if answer is None:
                     return
                 if not self.valid(uid):

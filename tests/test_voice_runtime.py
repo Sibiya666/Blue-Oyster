@@ -41,7 +41,8 @@ def runtime(tmp_path, *, api=None):
     async def transcribe(wav): calls.append('stt'); return 'Привет'
     async def reply(text, history, **kwargs): calls.append(('chat', history)); return 'Здравствуй!'
     async def speak(text): calls.append('tts'); return b'wave'
-    api = api or NS(transcribe=transcribe, reply=reply, speak=speak)
+    async def addressed(*args, **kwargs): return True
+    api = api or NS(transcribe=transcribe, addressed=addressed, reply=reply, speak=speak)
 
     class Sink:
         def __init__(self, write): self.write = write
@@ -50,7 +51,7 @@ def runtime(tmp_path, *, api=None):
     class Source:
         def __init__(self, data): self.data = data; self.closed = False; sources.append(self)
         def cleanup(self): self.closed = True
-    discord = NS(VoiceChannel=type(channel))
+    discord = NS(VoiceChannel=type(channel), PCMAudio=lambda stream: Source(stream.read()))
     (tmp_path / 'SOUL.md').write_text('Бармен')
     controller = VoiceController(bot, env, tmp_path, discord, receiver=receiver,
                                  api=api, source_factory=Source)
@@ -133,7 +134,7 @@ def test_join_turn_history_and_leave_clear_everything(tmp_path):
         await session.respond(8, b'pcm')
         await session.respond(8, b'pcm')
         assert r.calls[0] == 'stt' and len(r.calls[4][1]) == 2
-        assert len(r.client.sources) == 2
+        assert len(r.client.sources) == 4
         await r.controller.leave(r.guild, r.member)
         assert r.controller.session is None and not r.client.connected
         assert not session.memory.history((10, 20, 8))
@@ -313,4 +314,71 @@ def test_leave_during_decode_does_not_cleanup_an_uncreated_source(tmp_path, capl
         await r.controller.close()
         assert session.task.cancelled()
         assert 'source cleanup failed' not in caplog.text
+    asyncio.run(run())
+
+
+def test_acceptance_cue_after_address_check_before_generation(tmp_path):
+    r = runtime(tmp_path)
+    async def speak(text):
+        assert len(r.client.sources) == 1
+        cue = r.client.sources[0]
+        assert len(cue.data) == 8640 * 4 and cue.closed
+        assert any(cue.data)
+        return b'answer'
+    async def transcribe(wav):
+        assert not r.client.sources
+        return 'Дракония, привет'
+    async def addressed(*args, **kwargs):
+        assert not r.client.sources
+        return True
+    async def reply(*args, **kwargs):
+        assert len(r.client.sources) == 1
+        return 'Привет!'
+    r.controller.api.transcribe = transcribe
+    r.controller.api.addressed = addressed
+    r.controller.api.reply = reply
+    r.controller.api.speak = speak
+    async def run():
+        await r.controller.join(r.guild, r.member)
+        await r.controller.session.respond(8, b'pcm')
+        assert len(r.client.sources) == 2
+        assert all(source.closed for source in r.sources)
+        await r.controller.close()
+    asyncio.run(run())
+
+
+def test_unaddressed_conversation_has_no_cue_or_reply(tmp_path):
+    r = runtime(tmp_path)
+    async def addressed(*args, **kwargs): return False
+    r.controller.api.addressed = addressed
+    async def run():
+        await r.controller.join(r.guild, r.member)
+        await r.controller.session.respond(8, b'pcm')
+        assert not r.client.sources
+        assert r.calls == ['stt']
+        await r.controller.close()
+    asyncio.run(run())
+
+
+def test_cue_failure_does_not_discard_answer(tmp_path):
+    r = runtime(tmp_path)
+    async def run():
+        await r.controller.join(r.guild, r.member)
+        async def fail(uid): raise RuntimeError('cue failed')
+        r.controller.session.acknowledge = fail
+        await r.controller.session.respond(8, b'pcm')
+        assert 'tts' in r.calls and len(r.client.sources) == 1
+        await r.controller.close()
+    asyncio.run(run())
+
+
+def test_address_check_failure_is_silent(tmp_path):
+    r = runtime(tmp_path)
+    async def fail(*args, **kwargs): raise RuntimeError('provider failed')
+    r.controller.api.addressed = fail
+    async def run():
+        await r.controller.join(r.guild, r.member)
+        await r.controller.session.respond(8, b'pcm')
+        assert not r.client.sources and r.calls == ['stt']
+        await r.controller.close()
     asyncio.run(run())
