@@ -265,13 +265,23 @@ class VoiceController:
             try:
                 receiver = self.receiver or _receiver()
                 api = self.api
+                from .voice_companion import enabled
+                companion = enabled(self.env)
                 if api is None:
                     from .voice_api import OpenRouterVoice
                     soul = (self.home / 'SOUL.md').read_text(encoding='utf-8')
-                    api = OpenRouterVoice(self.env, self.settings, soul)
+                    if companion:
+                        from .voice_companion import CompanionAPI
+                        api = CompanionAPI(self.env, self.settings, soul)
+                    else:
+                        api = OpenRouterVoice(self.env, self.settings, soul)
                 client = await channel.connect(cls=receiver.VoiceRecvClient, timeout=20, reconnect=False,
                                                self_deaf=False, self_mute=False)
-                session = VoiceSession(self, client, api)
+                if companion:
+                    from .voice_companion import CompanionSession
+                    session = CompanionSession(self, client, api)
+                else:
+                    session = VoiceSession(self, client, api)
                 self.session = session
                 # Permission/cache can change during connection setup.
                 if not session.valid(member.id):
@@ -284,6 +294,9 @@ class VoiceController:
                 loop = asyncio.get_running_loop()
                 client.listen(receiver.BasicSink(session.receive), after=receive_ended)
                 session.task = asyncio.create_task(session.run())
+                if companion:
+                    return ('Эксперимент GPT Audio включён. Я слушаю общую беседу и сама выбираю, когда вступить. '
+                            'Голоса передаются в OpenRouter, запись на диск не ведётся. Выход: /голос выйти.')
                 return ('Я в канале. Речь участников передаётся в OpenRouter для распознавания '
                         'и ответа; запись на диск не ведётся. Говорите по очереди. Выход: /голос выйти.')
             except (Exception, asyncio.CancelledError) as error:
