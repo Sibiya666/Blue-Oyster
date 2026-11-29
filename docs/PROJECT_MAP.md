@@ -13,6 +13,7 @@
 | Выделенная комната ответа (сверено 2026-11-28) | `barman/routed_chat.py`, хук в `barman/chat.py`, регистрация в `barman/__init__.py` | `tests/test_routed_chat.py` |
 | Голосовой собеседник (сверено 2026-11-29, по умолчанию выключен) | `barman/voice.py`, `barman/voice_api.py`, `barman/voice_runtime.py`, `docs/VOICE.md`, `deploy/Dockerfile.voice` | `tests/test_voice.py`, `tests/test_voice_api.py`, `tests/test_voice_runtime.py` |
 | Серверная регистрация голоса (сверено 2026-11-29) | `barman/voice_registration.py`, `docs/VOICE_COMMANDS.md`, регистрация в `barman/__init__.py` | `tests/test_voice_registration.py` |
+| Личность и голосовой доступ (сверено 2026-11-29) | `barman/identity.py`, `barman/voice_runtime.py`, `barman/voice_api.py`, `docs/VOICE_POLICY.md` | `tests/test_identity.py`, `tests/test_voice_policy.py`, `tests/test_voice_addressing.py` |
 | Ежедневная выжимка | `barman/digest.py` | `tests/test_digest.py` |
 | Редкие реплики | `barman/comments.py` | `tests/test_comments.py`, `tests/test_comment_runtime.py` |
 | Ограниченный эпизод разговора | `barman/conversation.py` | `tests/test_conversation.py` |

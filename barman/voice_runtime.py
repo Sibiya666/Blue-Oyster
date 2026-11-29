@@ -33,6 +33,7 @@ class VoiceSession:
         self.channel_id = self.channel.id
         self.buffer = PCMBuffer()
         self.memory = DialogueMemory()
+        self.recent_replies = {}
         self.busy, self.active = False, True
         self.last_activity = time.monotonic()
         self.task = None
@@ -44,11 +45,22 @@ class VoiceSession:
 
     def participants(self):
         return [m for m in self.channel.members if not m.bot
-                and m.id in self.controller.settings.users
                 and getattr(getattr(getattr(m, 'voice', None), 'channel', None), 'id', None) == self.channel_id]
 
     def valid(self, uid):
         return self.connected() and any(m.id == uid for m in self.participants())
+
+    def attention_context(self, uid):
+        now = time.monotonic()
+        self.recent_replies = {key: stamp for key, stamp in self.recent_replies.items() if now - stamp <= 45}
+        names = {n.strip()[:80] for n in self.controller.env.get('BARMAN_VOICE_NAMES', 'бармен,барменша').split(',') if n.strip()}
+        for actor in (self.controller.bot.user, getattr(self.guild, 'me', None)):
+            for field in ('name', 'display_name', 'global_name', 'nick'):
+                name = getattr(actor, field, None)
+                if isinstance(name, str) and name.strip():
+                    names.add(name.strip()[:80])
+        return {'bot_names': sorted(names)[:12], 'other_humans': max(0, len(self.participants()) - 1),
+                'recent_reply': uid in self.recent_replies}
 
     def receive(self, user, data):
         # Called from the receiver thread. Buffering is bounded and thread-safe;
@@ -73,7 +85,6 @@ class VoiceSession:
             return
         self.busy = True
         self.buffer.clear()
-        self.last_activity = time.monotonic()
         key = (self.guild.id, self.channel_id, uid)
         source = None
         try:
@@ -81,9 +92,12 @@ class VoiceSession:
                 text = await self.api.transcribe(pcm_wav(pcm))
                 if not self.valid(uid):
                     return
-                answer = await self.api.reply(text, self.memory.history(key))
+                answer = await self.api.reply(text, self.memory.history(key), voice_context=self.attention_context(uid))
+                if answer is None:
+                    return
                 if not self.valid(uid):
                     return
+                self.last_activity = time.monotonic()
                 audio = await self.api.speak(answer)
                 if not self.valid(uid):
                     return
@@ -108,6 +122,7 @@ class VoiceSession:
                 await asyncio.wait_for(done, timeout=60)
                 if self.valid(uid):
                     self.memory.remember(key, text, answer)
+                    self.recent_replies[uid] = time.monotonic()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -198,7 +213,7 @@ class VoiceController:
             return 'Для голосового режима нужен intent Voice States; требуется настройка шлюза.'
         async with self.lock:
             if self.session or guild.voice_client:
-                return 'Я уже подключён к голосовому каналу. Сначала вызови /голос выйти.'
+                return 'Я уже подключена к голосовому каналу. Сначала вызови /голос выйти.'
             client = None
             try:
                 receiver = self.receiver or _receiver()
@@ -222,7 +237,7 @@ class VoiceController:
                 loop = asyncio.get_running_loop()
                 client.listen(receiver.BasicSink(session.receive), after=receive_ended)
                 session.task = asyncio.create_task(session.run())
-                return ('Я в канале. Речь разрешённых участников передаётся в OpenRouter для распознавания '
+                return ('Я в канале. Речь участников передаётся в OpenRouter для распознавания '
                         'и ответа; запись на диск не ведётся. Говорите по очереди. Выход: /голос выйти.')
             except (Exception, asyncio.CancelledError) as error:
                 log.warning('barman: voice connection unavailable')
@@ -249,7 +264,7 @@ class VoiceController:
         if session and getattr(getattr(getattr(member, 'voice', None), 'channel', None), 'id', None) != session.channel_id:
             return 'Команду выхода нужно вызвать из моего голосового канала.'
         await self.close()
-        return 'Вышел из голосового канала.'
+        return 'Вышла из голосового канала.'
 
     async def close(self, *, expected=None):
         async with self.lock:
