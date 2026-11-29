@@ -64,15 +64,48 @@ def test_disabled_flag_does_not_import_discord_or_touch_bot(tmp_path):
     assert voice_commands(Untouchable(), {}, tmp_path) == []
 
 
-def test_ffmpeg_accepts_only_selected_audio_format_from_pipe(tmp_path):
+def test_ffmpeg_accepts_only_selected_audio_format_from_pipe(tmp_path, monkeypatch):
     r = runtime(tmp_path)
     calls = []
-    r.controller.discord.FFmpegPCMAudio = lambda data, **kw: calls.append(kw)
+    r.controller.discord.PCMAudio = lambda data: data.read()
+    class Process:
+        returncode = 0
+        async def communicate(self, data):
+            assert data == b'audio'
+            return b'\0' * 3840, None
+    async def spawn(*args, **kwargs): calls.append(args); return Process()
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
     c = VoiceController(r.bot, r.controller.env, tmp_path, r.controller.discord)
-    c.source_factory(b'audio')
-    assert calls[0]['pipe'] is True
-    assert '-protocol_whitelist pipe' in calls[0]['before_options']
-    assert '-f wav' in calls[0]['before_options']
+    assert asyncio.run(c.source_factory(b'audio')) == b'\0' * 3840
+    args = calls[0]
+    assert args[args.index('-protocol_whitelist') + 1] == 'pipe,fd'
+    assert args[args.index('-f') + 1] == 'wav'
+    assert args[args.index('-i') + 1] == 'pipe:0'
+    assert args[args.index('-t') + 1] == '60'
+
+
+def test_decoder_is_reaped_on_cancellation(tmp_path, monkeypatch):
+    r = runtime(tmp_path)
+    class Process:
+        returncode = None
+        killed = False
+        reaped = False
+        async def communicate(self, data): started.set(); await asyncio.Event().wait()
+        def kill(self): self.killed = True
+        async def wait(self): self.reaped = True; self.returncode = -9
+    process = Process()
+    async def spawn(*a, **kw): return process
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    c = VoiceController(r.bot, r.controller.env, tmp_path, r.controller.discord)
+    async def run():
+        nonlocal started
+        started = asyncio.Event()
+        task = asyncio.create_task(c.source_factory(b'audio'))
+        await started.wait(); task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled() and process.killed and process.reaped
+    started = None
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize('kind', ['user', 'bot', 'guild', 'channel', 'not_connected', 'permissions', 'intents'])
@@ -262,4 +295,22 @@ def test_departure_during_playback_stops_audio_and_cleans_source(tmp_path):
         await r.controller.voice_state(r.member, NS(channel=r.channel), NS(channel=None))
         assert session.task.cancelled() and r.sources[0].closed and r.client.stopped
         assert r.controller.session is None
+    asyncio.run(run())
+
+
+def test_leave_during_decode_does_not_cleanup_an_uncreated_source(tmp_path, caplog):
+    r = runtime(tmp_path)
+    async def run():
+        started = asyncio.Event()
+        async def decode(audio): started.set(); await asyncio.Event().wait()
+        r.controller.source_factory = decode
+        await r.controller.join(r.guild, r.member)
+        session = r.controller.session
+        session.task.cancel()
+        await asyncio.gather(session.task, return_exceptions=True)
+        session.task = asyncio.create_task(session.respond(8, b'pcm'))
+        await started.wait()
+        await r.controller.close()
+        assert session.task.cancelled()
+        assert 'source cleanup failed' not in caplog.text
     asyncio.run(run())
