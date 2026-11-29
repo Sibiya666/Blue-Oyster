@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import inspect
 import logging
 from pathlib import Path
 import time
@@ -86,7 +87,10 @@ class VoiceSession:
                 audio = await self.api.speak(answer)
                 if not self.valid(uid):
                     return
-                source = self.controller.source_factory(audio)
+                pending_source = self.controller.source_factory(audio)
+                source = await pending_source if inspect.isawaitable(pending_source) else pending_source
+                if not self.valid(uid):
+                    return
                 loop = asyncio.get_running_loop()
                 done = loop.create_future()
 
@@ -145,11 +149,31 @@ class VoiceController:
         self.bot, self.env, self.home, self.discord = bot, env, Path(home), discord
         self.settings = parse_settings(env)
         self.receiver, self.api = receiver, api
-        self.source_factory = source_factory or (lambda audio: discord.FFmpegPCMAudio(
-            io.BytesIO(audio), pipe=True,
-            before_options=f'-nostdin -protocol_whitelist pipe -f {self.settings.tts_format}', options='-vn'))
+        self.source_factory = source_factory or self._source
         self.session = None
         self.lock = asyncio.Lock()
+
+    async def _source(self, audio):
+        # Decode before playback: discord.py's threaded pipe writer can raise
+        # BrokenPipeError during early stop. PCM playback owns no child process.
+        process = await asyncio.create_subprocess_exec(
+            'ffmpeg', '-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'pipe,fd',
+            '-f', self.settings.tts_format, '-i', 'pipe:0', '-t', '60',
+            '-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1',
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+        try:
+            pcm, _ = await asyncio.wait_for(process.communicate(audio), timeout=15)
+            if process.returncode or not 3840 <= len(pcm) <= 60 * 192000 or len(pcm) % 4:
+                raise RuntimeError('invalid_voice_pcm')
+            return self.discord.PCMAudio(io.BytesIO(pcm))
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.wait()
 
     def in_scope(self, guild):
         scope = self.bot.get_channel(self.settings.scope_channel) if self.settings else None
