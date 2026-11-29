@@ -69,8 +69,8 @@ def test_drakonia_answers_short():
     assert examples and all(len(l.split(" — ", 1)[1]) <= 60 for l in examples), "примеры короткие: модель равняется на них"
 
 
-def test_malfoy_is_a_short_fictional_male_voice():
+def test_malfoy_keeps_character_but_uses_feminine_self_reference():
     from pathlib import Path
     text=Path("persona/SOUL.malfoy.md").read_text()
-    assert "Драко Малфой" in text and "мужском роде" in text
+    assert "Драко Малфой" in text and "женском роде" in text
     assert "двух коротких предложений" in text and "вымышлен" in text

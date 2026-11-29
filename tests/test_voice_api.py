@@ -9,6 +9,28 @@ import pytest
 from barman.voice import parse_settings
 from barman.voice_api import OpenRouterVoice, VoiceAPIError
 
+def test_elevenlabs_delivery_settings_leave_soul_and_text_intact(http):
+    from dataclasses import replace
+    http.api.settings = replace(http.api.settings, tts_model='elevenlabs/eleven-flash-v2.5')
+    http.api.env.update(BARMAN_VOICE_TTS_STABILITY='0.4',
+                        BARMAN_VOICE_TTS_SIMILARITY='0.75', BARMAN_VOICE_TTS_SPEED='1.0')
+    http.replies.append((200, b'audio', 'audio/mpeg'))
+    asyncio.run(http.api.speak('Ну конечно. Заходи, рассказывай.'))
+    body = http.calls[0][1]['json']
+    assert body['input'] == 'Ну конечно. Заходи, рассказывай.'
+    assert body['provider']['options']['elevenlabs']['voice_settings'] == {
+        'stability':0.4, 'similarity_boost':0.75, 'speed':1.0}
+    assert http.api.soul == 'Персона Бармена'
+
+
+@pytest.mark.parametrize('value', ['nan', 'inf', '-1', '1.1', 'warm'])
+def test_invalid_voice_stability_is_not_sent_to_provider(http, value):
+    from dataclasses import replace
+    http.api.settings = replace(http.api.settings, tts_model='elevenlabs/eleven-flash-v2.5')
+    http.api.env['BARMAN_VOICE_TTS_STABILITY'] = value
+    with pytest.raises(VoiceAPIError): asyncio.run(http.api.speak('Привет.'))
+    assert not http.calls
+
 
 @pytest.fixture
 def http(monkeypatch):
