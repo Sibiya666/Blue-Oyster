@@ -80,7 +80,27 @@ class OpenRouterVoice:
         return clean_answer(redact(answer, self.env))
 
     async def speak(self, text: str) -> bytes:
-        return await self._post('audio/speech', {
+        body = {
             'model': self.settings.tts_model, 'voice': self.settings.tts_voice,
             'input': redact(text, self.env)[:500], 'response_format': self.settings.tts_format,
-        }, audio=True)
+        }
+        if self.settings.tts_model.startswith('elevenlabs/'):
+            delivery = {}
+            for key, suffix, low, high in (
+                ('stability', 'STABILITY', 0, 1),
+                ('similarity_boost', 'SIMILARITY', 0, 1),
+                ('speed', 'SPEED', .7, 1.2),
+            ):
+                raw = self.env.get('BARMAN_VOICE_TTS_' + suffix)
+                if raw is None:
+                    continue
+                try:
+                    value = float(raw)
+                except (ValueError, TypeError):
+                    raise VoiceAPIError('invalid_voice_delivery') from None
+                if not low <= value <= high:
+                    raise VoiceAPIError('invalid_voice_delivery')
+                delivery[key] = value
+            if delivery:
+                body['provider'] = {'options': {'elevenlabs': {'voice_settings': delivery}}}
+        return await self._post('audio/speech', body, audio=True)
