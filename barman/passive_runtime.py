@@ -38,6 +38,9 @@ def install_passive(bot, env, home, discord, respond):
         if (участник.bot or getattr(getattr(участник, 'guild', None), 'id', None) != interaction.guild.id):
             await hidden('Выбери участника этого сервера, не бота.')
             return
+        if минуты and mode.pending:
+            await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
+            return
         try:
             mode.set(interaction.guild.id, interaction.channel_id, участник.id, минуты, datetime.now(timezone.utc))
         except ValueError as error:
@@ -47,22 +50,66 @@ def install_passive(bot, env, home, discord, respond):
                                     datetime.now(timezone.utc)) if минуты else None)
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. '
-                + ('Первая колкость — сейчас. ' if token else '')
+                + ('Готовлю новую колкость. ' if token else '')
                 + 'Дальше не чаще раза в 5 минут, без пингов. Отключить: /недушни.')
-        await hidden(text)
+        try:
+            await hidden(text)
+        except BaseException:
+            if token is not None:
+                mode.finish()
+            raise
         key = (interaction.guild.id, interaction.channel_id, участник.id)
-        if (token is not None and mode.sessions.get(key) is token
-                and datetime.now(timezone.utc) < token.until and in_scope(interaction.guild)):
+        def active():
+            return (token is not None and mode.sessions.get(key) is token
+                    and datetime.now(timezone.utc) < token.until and in_scope(interaction.guild))
+        if token is None:
+            return
+        if not active():
+            mode.finish()
+            return
+
+        async def opening():
+            from types import SimpleNamespace
             from .digest import sanitize
-            name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+            posted = duplicate = False
             try:
-                await interaction.channel.send(
-                    f'{name}, ты опять перепутал наличие клавиатуры с наличием мысли. '
-                    'Ну давай, удиви нас хотя бы случайно.', allowed_mentions=quiet)
+                name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+
+                async def publish(text, **kwargs):
+                    nonlocal posted, duplicate
+                    if not active():
+                        return
+                    normalized = ' '.join(text.casefold().split())
+                    if any(normalized == ' '.join(old.casefold().split()) for old in mode.openings):
+                        duplicate = True
+                        raise ValueError('duplicate opening')
+                    body = sanitize(text, 300 - len(name) - 2)
+                    await interaction.channel.send(f'{name}, {body}', allowed_mentions=quiet)
+                    mode.openings.append(text)
+                    posted = True
+
+                message = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
+                                          author=участник, content='', webhook_id=None, reply=publish)
+                for attempt in range(2):
+                    duplicate = False
+                    await respond(bot, env, home, discord, message, passive=token, still_active=active,
+                                  opening_history=tuple(mode.openings))
+                    if posted or not duplicate or not active():
+                        break
             except Exception:
-                log.warning('barman: opening delivery failed')
-                await interaction.followup.send('Первую реплику отправить не удалось. Проверь права бота в канале.',
-                                                ephemeral=True, allowed_mentions=quiet)
+                log.warning('barman: opening generation failed')
+            finally:
+                mode.finish()
+            if not posted and active():
+                try:
+                    await interaction.followup.send('Не удалось подготовить новую колкость. Попробуй позже.',
+                                                    ephemeral=True, allowed_mentions=quiet)
+                except Exception:
+                    log.warning('barman: opening failure notification failed')
+
+        task = asyncio.create_task(opening())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     async def enable(interaction, участник):
         await configure(interaction, участник, 30)
