@@ -34,6 +34,17 @@ class PassiveMode:
                 raise ValueError('Одновременно можно выбрать не более пяти участников/каналов.')
             self.sessions[key] = Session(now + timedelta(minutes=minutes), old.last if old else None)
 
+    def begin_opening(self, guild, channel, user, now):
+        self.prune(now)
+        session = self.sessions.get((guild, channel, user))
+        if session is None:
+            return None
+        if ((session.last is not None and now - session.last < timedelta(minutes=5))
+                or (self.last is not None and now - self.last < timedelta(seconds=30))):
+            return None
+        session.last = self.last = now
+        return session
+
     @staticmethod
     def key(message):
         return (getattr(message.guild, 'id', None), message.channel.id, message.author.id)
