@@ -57,7 +57,8 @@ def install_passive(bot, env, home, discord, respond):
             name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
             try:
                 await interaction.channel.send(
-                    f'{name}, разумеется. Для вас — наше самое искреннее терпение.', allowed_mentions=quiet)
+                    f'{name}, ты опять перепутал наличие клавиатуры с наличием мысли. '
+                    'Ну давай, удиви нас хотя бы случайно.', allowed_mentions=quiet)
             except Exception:
                 log.warning('barman: opening delivery failed')
                 await interaction.followup.send('Первую реплику отправить не удалось. Проверь права бота в канале.',
