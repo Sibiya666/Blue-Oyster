@@ -125,3 +125,12 @@ def test_generated_opening_uses_only_recent_roasts_not_target_message(runtime):
     assert 'PRIVATE_TARGET_MESSAGE_MUST_NOT_GO_TO_OPENING' not in json.dumps(payload)
     assert json.loads(payload['messages'][1]['content']) == {'recent_openings': ['Предыдущая колкость.']}
     assert r.sent
+
+
+def test_opening_can_be_generated_without_publishing_until_timer(runtime):
+    from barman.passive import Session
+    r = runtime
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                        passive=token, opening_history=(), draft_only=True))
+    assert result == 'Одна фраза. Вторая.' and not r.sent
