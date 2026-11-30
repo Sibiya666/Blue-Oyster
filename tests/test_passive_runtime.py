@@ -26,15 +26,15 @@ def runtime(monkeypatch, tmp_path):
     calls, sent = [], []
     async def respond(*args, **kwargs): calls.append(kwargs)
     async def send(text, **kwargs): sent.append((text, kwargs))
-    interaction = NS(guild=guild, channel_id=30, user=NS(guild_permissions=NS(administrator=True)),
+    interaction = NS(guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
                      response=NS(send_message=send))
     member = NS(id=2, bot=False, guild=guild)
     msg = NS(author=member, channel=NS(id=30), guild=guild, content='Как же вы все без меня справлялись',
              webhook_id=None, mentions=[], reference=None)
     env = {'BARMAN_SCOPE_CHANNEL': '50'}
-    command = install_passive(bot, env, tmp_path, discord, respond)
+    commands = install_passive(bot, env, tmp_path, discord, respond)
     return NS(bot=bot, env=env, discord=discord, respond=respond, home=tmp_path,
-              command=command, interaction=interaction, member=member, msg=msg, calls=calls, sent=sent)
+              command=commands[0], stop=commands[1], interaction=interaction, member=member, msg=msg, calls=calls, sent=sent)
 
 
 def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
@@ -44,17 +44,17 @@ def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
         await r.bot.listeners['on_message'](r.msg)
         await asyncio.sleep(0)
         assert len(r.calls) == 1 and r.calls[0]['still_active']()
-        await r.command.callback(r.interaction, r.member, 0)
+        await r.stop.callback(r.interaction, r.member)
         assert not r.calls[0]['still_active']()
     asyncio.run(run())
-    assert r.command.guild_only and r.command.default_permissions == {'administrator': True}
+    assert r.command.guild_only and r.command.default_permissions == {'manage_roles': True}
     assert all(kw == {'ephemeral': True, 'allowed_mentions': 'none'} for _, kw in r.sent)
 
 
-@pytest.mark.parametrize('case', ['nonadmin', 'dm', 'foreign', 'bot', 'foreign_member', 'missing_scope'])
+@pytest.mark.parametrize('case', ['nonmoderator', 'dm', 'foreign', 'bot', 'foreign_member', 'missing_scope'])
 def test_command_rejects_unauthorized_use(runtime, case):
     r = runtime
-    if case == 'nonadmin': r.interaction.user.guild_permissions.administrator = False
+    if case == 'nonmoderator': r.interaction.user.guild_permissions.manage_roles = False
     if case == 'dm': r.interaction.guild = None
     if case == 'foreign': r.interaction.guild = NS(id=11)
     if case == 'bot': r.member.bot = True
@@ -97,7 +97,7 @@ def test_reinstall_disables_old_pending_delivery(runtime):
 def test_provider_failure_releases_pending_without_logging_body(runtime, caplog):
     r = runtime
     async def fail(*args, **kwargs): raise RuntimeError('private body')
-    r.command = install_passive(r.bot, r.env, r.home, r.discord, fail)
+    r.command = install_passive(r.bot, r.env, r.home, r.discord, fail)[0]
     async def run():
         await r.command.callback(r.interaction, r.member)
         await r.bot.listeners['on_message'](r.msg)
@@ -105,3 +105,22 @@ def test_provider_failure_releases_pending_without_logging_body(runtime, caplog)
         assert not r.bot._barman_passive[0].pending
     asyncio.run(run())
     assert 'private body' not in caplog.text
+
+
+def test_simple_command_names_and_only_member_parameter(runtime):
+    import inspect
+    r = runtime
+    assert r.command.name == 'душни' and r.stop.name == 'недушни'
+    assert list(inspect.signature(r.command.callback).parameters) == ['interaction', 'участник']
+    assert list(inspect.signature(r.stop.callback).parameters) == ['interaction', 'участник']
+    assert r.stop.guild_only and r.stop.default_permissions == {'manage_roles': True}
+
+
+def test_nonmoderator_cannot_disable_session(runtime):
+    r = runtime
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        r.interaction.user.guild_permissions.manage_roles = False
+        await r.stop.callback(r.interaction, r.member)
+        assert r.bot._barman_passive[0].sessions
+    asyncio.run(run())

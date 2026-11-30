@@ -27,13 +27,13 @@ def install_passive(bot, env, home, discord, respond):
         scope = bot.get_channel(int(scope_id)) if scope_id.isdecimal() else None
         return bool(guild and scope and getattr(scope, 'guild', None) and scope.guild.id == guild.id)
 
-    async def command(interaction, участник, минуты=30):
+    async def configure(interaction, участник, минуты):
         quiet = discord.AllowedMentions.none()
         async def hidden(text):
             await interaction.response.send_message(text, ephemeral=True, allowed_mentions=quiet)
         if (not in_scope(interaction.guild)
-                or not getattr(getattr(interaction.user, 'guild_permissions', None), 'administrator', False)):
-            await hidden('Команда доступна только администратору своего сервера.')
+                or not getattr(getattr(interaction.user, 'guild_permissions', None), 'manage_roles', False)):
+            await hidden('Нужно право «Управлять ролями» на своём сервере.')
             return
         if (участник.bot or getattr(getattr(участник, 'guild', None), 'id', None) != interaction.guild.id):
             await hidden('Выбери участника этого сервера, не бота.')
@@ -45,14 +45,24 @@ def install_passive(bot, env, home, discord, respond):
             return
         await hidden('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                      f'Режим включён в этом канале на {минуты} мин. Не чаще раза в 5 минут, без пингов. '
-                     'Отключить: /пассив с тем же участником и минуты:0. Перезапуск выключает режим.')
+                     'Отключить: /недушни с тем же участником. Перезапуск выключает режим.')
 
-    command.__annotations__['участник'] = discord.Member
-    command.__annotations__['минуты'] = app_commands.Range[int, 0, 120]
-    cmd = app_commands.Command(name='пассив', description='Бармен: временная пассивно-агрессивная вежливость', callback=command)
-    cmd.default_permissions = discord.Permissions(administrator=True)
-    cmd.guild_only = True
-    bot.tree.add_command(cmd, override=True)
+    async def enable(interaction, участник):
+        await configure(interaction, участник, 30)
+
+    async def disable(interaction, участник):
+        await configure(interaction, участник, 0)
+
+    commands = []
+    for name, callback, description in (
+        ('душни', enable, 'Бармен: подкалывать участника в этом канале 30 минут'),
+        ('недушни', disable, 'Бармен: прекратить подкалывать участника в этом канале'),
+    ):
+        callback.__annotations__['участник'] = discord.Member
+        command = app_commands.Command(name=name, description=description, callback=callback)
+        command.default_permissions = discord.Permissions(manage_roles=True)
+        command.guild_only = True
+        commands.append(command)
 
     async def on_message(message):
         if not in_scope(message.guild):
@@ -81,4 +91,40 @@ def install_passive(bot, env, home, discord, respond):
 
     bot.add_listener(on_message, 'on_message')
     bot._barman_passive = (mode, on_message)
-    return cmd
+    return commands
+
+
+async def sync_passive_commands(bot, commands, env) -> bool:
+    """Publish and bind only our server commands; leave voice and roles untouched."""
+    from .reaction_roles import commands_to_push
+    names = {'пассив', 'душни', 'недушни'}
+    fields = {'name', 'description', 'type', 'options', 'default_member_permissions',
+              'name_localizations', 'description_localizations', 'nsfw'}
+    try:
+        await asyncio.wait_for(bot.wait_until_ready(), timeout=30)
+        raw = env.get('BARMAN_SCOPE_CHANNEL') or env.get('BARMAN_ROLES_CHANNEL', '')
+        scope = bot.get_channel(int(raw)) if raw.isascii() and raw.isdecimal() else None
+        guild = getattr(scope, 'guild', None)
+        if guild is None:
+            log.warning('barman: passive command scope unavailable')
+            return False
+        for name in names:
+            bot.tree.remove_command(name)
+        for command in commands:
+            bot.tree.add_command(command, guild=guild, override=True)
+        existing = await bot.http.get_guild_commands(bot.application_id, guild.id)
+        ours = [c for c in existing if c.get('name') in names and c.get('type', 1) == 1]
+        desired = [{k: v for k, v in c.to_dict(bot.tree).items() if k in fields} for c in commands]
+        wanted = {c['name'] for c in desired}
+        for command in ours:
+            if command['name'] not in wanted:
+                bot.tree.remove_command(command['name'], guild=guild)
+                await bot.http.delete_guild_command(bot.application_id, guild.id, command['id'])
+        normalized = [{k: v for k, v in c.items() if k in fields} for c in ours if c['name'] in wanted]
+        for payload in commands_to_push(desired, normalized):
+            await bot.http.upsert_guild_command(bot.application_id, guild.id, payload)
+        log.info('barman: passive guild commands synchronized')
+        return True
+    except Exception:
+        log.warning('barman: passive guild command sync failed')
+        return False
