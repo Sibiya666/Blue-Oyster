@@ -112,3 +112,16 @@ def test_passive_stop_blocks_model_or_delivery(runtime, when):
                                 passive=token, still_active=active))
     assert len(r.requests) == (0 if when == 'before' else 1)
     assert not r.sent
+
+
+def test_generated_opening_uses_only_recent_roasts_not_target_message(runtime):
+    from barman.passive import Session
+    r = runtime
+    r.message.content = 'PRIVATE_TARGET_MESSAGE_MUST_NOT_GO_TO_OPENING'
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
+                                opening_history=('Предыдущая колкость.',)))
+    payload = r.requests[0]['json']
+    assert 'PRIVATE_TARGET_MESSAGE_MUST_NOT_GO_TO_OPENING' not in json.dumps(payload)
+    assert json.loads(payload['messages'][1]['content']) == {'recent_openings': ['Предыдущая колкость.']}
+    assert r.sent

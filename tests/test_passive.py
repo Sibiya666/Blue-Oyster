@@ -89,6 +89,7 @@ def test_opening_is_immediate_and_starts_existing_cooldowns():
     assert token and mode.valid(message(), token, NOW)
     assert not mode.begin(message(), NOW)
     assert not mode.begin_opening(10, 30, 2, NOW)
+    mode.finish()
     assert mode.begin(message(), NOW + timedelta(minutes=5))
 
 
