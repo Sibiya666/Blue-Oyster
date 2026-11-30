@@ -44,6 +44,9 @@ def runtime(tmp_path,monkeypatch):
     state.message=message
     state.run=lambda:asyncio.run(barman._comment(NS(user=NS(id=3,name='BotPrivate',display_name='Бармен',global_name=None)),env,tmp_path,discord,message))
     state.env=env
+    state.home=tmp_path
+    state.bot=NS(user=NS(id=3,name="BotPrivate",display_name="Бармен",global_name=None))
+    state.discord=discord
     return state
 
 
@@ -78,3 +81,34 @@ def test_anonymization_preserves_an_implicit_address_to_the_bot(runtime):
     payload=json.dumps(runtime.requests[0]["json"],ensure_ascii=False)
     assert "BotPrivate" not in payload
     assert "Бармен, что скажешь?" in payload
+
+
+def test_passive_uses_current_message_only_and_overrides_friendly_task(runtime):
+    from barman.passive import Session
+    r = runtime
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    async def no_history(**kwargs):
+        raise AssertionError('passive must not read channel history')
+        yield
+    r.message.channel.history = no_history
+    r.env.pop('BARMAN_COMMENT_USERS')
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+    assert len(r.requests) == 1
+    payload = r.requests[0]['json']
+    assert 'пассивно-агрессивной' in payload['messages'][0]['content']
+    assert 'будь на стороне Владелец' not in payload['messages'][0]['content']
+    assert 'FidelPrivate' not in json.dumps(payload)
+    assert 'OwnerPrivate' not in json.dumps(payload)
+    assert r.sent == ['Одна фраза. Вторая.']
+
+
+@pytest.mark.parametrize('when', ['before', 'during'])
+def test_passive_stop_blocks_model_or_delivery(runtime, when):
+    from barman.passive import Session
+    r = runtime
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    active = lambda: when != 'before' and not r.requests
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                passive=token, still_active=active))
+    assert len(r.requests) == (0 if when == 'before' else 1)
+    assert not r.sent
