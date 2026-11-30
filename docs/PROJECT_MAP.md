@@ -15,7 +15,7 @@
 | Серверная регистрация голоса (сверено 2026-11-29) | `barman/voice_registration.py`, `docs/VOICE_COMMANDS.md`, регистрация в `barman/__init__.py` | `tests/test_voice_registration.py` |
 | Личность и голосовой доступ (сверено 2026-11-29) | `barman/identity.py`, `barman/voice_runtime.py`, `barman/voice_api.py`, `docs/VOICE_POLICY.md` | `tests/test_identity.py`, `tests/test_voice_policy.py`, `tests/test_voice_addressing.py` |
 | Ежедневная выжимка | `barman/digest.py` | `tests/test_digest.py` |
-| Пассивно-агрессивные реплики (сверено 2026-11-30) | `barman/passive.py`, `barman/passive_runtime.py`, общий генератор в `barman/__init__.py` | `tests/test_passive.py`, `tests/test_passive_runtime.py`, `tests/test_comment_runtime.py` |
+| Пассивно-агрессивные реплики (сверено 2026-11-30) | `barman/passive.py`, `barman/passive_runtime.py`, общий генератор в `barman/__init__.py` | `tests/test_passive.py`, `tests/test_passive_runtime.py`, `tests/test_passive_registration.py`, `tests/test_comment_runtime.py` |
 | Редкие реплики | `barman/comments.py` | `tests/test_comments.py`, `tests/test_comment_runtime.py` |
 | Ограниченный эпизод разговора | `barman/conversation.py` | `tests/test_conversation.py` |
 | Пилот ссылок и исследование | `barman/link_pilot.py`, `barman/link_research.py`, `deploy/check_link_pilot.py` | `tests/test_link_pilot.py`, `tests/test_link_research.py`, `tests/test_link_images.py` |
