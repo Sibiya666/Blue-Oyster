@@ -80,3 +80,24 @@ def test_invalid_duration_and_expired_entries_are_removed():
     for uid in range(1, 6): mode.set(10, 30, uid, 1, NOW)
     mode.set(10, 30, 6, 1, NOW + timedelta(minutes=2))
     assert len(mode.sessions) == 1
+
+
+def test_opening_is_immediate_and_starts_existing_cooldowns():
+    mode = PassiveMode()
+    mode.set(10, 30, 2, 30, NOW)
+    token = mode.begin_opening(10, 30, 2, NOW)
+    assert token and mode.valid(message(), token, NOW)
+    assert not mode.begin(message(), NOW)
+    assert not mode.begin_opening(10, 30, 2, NOW)
+    assert mode.begin(message(), NOW + timedelta(minutes=5))
+
+
+def test_repeated_enable_cannot_spam_opening_and_stop_cancels_it():
+    mode = PassiveMode()
+    mode.set(10, 30, 2, 30, NOW)
+    token = mode.begin_opening(10, 30, 2, NOW)
+    mode.set(10, 30, 2, 30, NOW)
+    assert not mode.begin_opening(10, 30, 2, NOW)
+    assert not mode.valid(message(), token, NOW)
+    mode.set(10, 30, 2, 0, NOW)
+    assert not mode.begin_opening(10, 30, 2, NOW)
