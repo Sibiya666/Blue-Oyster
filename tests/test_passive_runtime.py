@@ -280,3 +280,18 @@ def test_repeated_command_during_generation_does_not_cancel_first_result(runtime
         await asyncio.sleep(0)
         assert len(r.public) == 1
     asyncio.run(run())
+
+
+def test_deduplication_compares_visible_text_after_length_limit(runtime):
+    r = runtime
+    r.member.display_name = 'Г' * 70
+    r.opening_replies[:] = ['Повтор' * 45 + ' А.', 'Повтор' * 45 + ' Б.', 'Совсем другая колкость.']
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await asyncio.sleep(0)
+        r.clock.now += timedelta(minutes=5)
+        await r.command.callback(r.interaction, r.member)
+        await asyncio.sleep(0)
+    asyncio.run(run())
+    assert len(r.public) == 2 and r.public[0][0] != r.public[1][0]
+    assert len(r.opening_calls) == 3

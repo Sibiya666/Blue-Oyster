@@ -79,13 +79,13 @@ def install_passive(bot, env, home, discord, respond):
                     nonlocal posted, duplicate
                     if not active():
                         return
-                    normalized = ' '.join(text.casefold().split())
+                    body = sanitize(text, 300 - len(name) - 2)
+                    normalized = ' '.join(body.casefold().split())
                     if any(normalized == ' '.join(old.casefold().split()) for old in mode.openings):
                         duplicate = True
                         raise ValueError('duplicate opening')
-                    body = sanitize(text, 300 - len(name) - 2)
                     await interaction.channel.send(f'{name}, {body}', allowed_mentions=quiet)
-                    mode.openings.append(text)
+                    mode.openings.append(body)
                     posted = True
 
                 message = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
