@@ -43,9 +43,25 @@ def install_passive(bot, env, home, discord, respond):
         except ValueError as error:
             await hidden(str(error))
             return
-        await hidden('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
-                     f'Режим включён в этом канале на {минуты} мин. Не чаще раза в 5 минут, без пингов. '
-                     'Отключить: /недушни с тем же участником. Перезапуск выключает режим.')
+        token = (mode.begin_opening(interaction.guild.id, interaction.channel_id, участник.id,
+                                    datetime.now(timezone.utc)) if минуты else None)
+        text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
+                f'Режим включён на {минуты} минут. '
+                + ('Первая колкость — сейчас. ' if token else '')
+                + 'Дальше не чаще раза в 5 минут, без пингов. Отключить: /недушни.')
+        await hidden(text)
+        key = (interaction.guild.id, interaction.channel_id, участник.id)
+        if (token is not None and mode.sessions.get(key) is token
+                and datetime.now(timezone.utc) < token.until and in_scope(interaction.guild)):
+            from .digest import sanitize
+            name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+            try:
+                await interaction.channel.send(
+                    f'{name}, разумеется. Для вас — наше самое искреннее терпение.', allowed_mentions=quiet)
+            except Exception:
+                log.warning('barman: opening delivery failed')
+                await interaction.followup.send('Первую реплику отправить не удалось. Проверь права бота в канале.',
+                                                ephemeral=True, allowed_mentions=quiet)
 
     async def enable(interaction, участник):
         await configure(interaction, участник, 30)
