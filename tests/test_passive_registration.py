@@ -16,7 +16,7 @@ def runtime(scope=True, existing=()):
     async def ready():pass
     bot=NS(tree=Tree(),http=HTTP(),application_id=99,wait_until_ready=ready,
            get_channel=lambda cid:NS(guild=guild) if scope else None)
-    payload={'name':'душни','type':1,'description':'Banter','default_member_permissions':8,
+    payload={'name':'душни','type':1,'description':'Banter','default_member_permissions':268435456,
              'options':[], 'dm_permission':False,'contexts':None,'integration_types':[0,1]}
     command=NS(to_dict=lambda tree:payload.copy())
     stop=NS(to_dict=lambda tree:dict(payload,name='недушни'))
@@ -28,7 +28,7 @@ def test_binds_and_publishes_only_in_scope_guild():
     assert asyncio.run(sync_passive_commands(r.bot,r.command,r.env))
     assert ('bind',10) in r.calls
     payload=next(c[2] for c in r.calls if c[0]=='publish')
-    assert payload['name']=='душни' and payload['default_member_permissions']==8
+    assert payload['name']=='душни' and payload['default_member_permissions']==268435456
     assert not {'dm_permission','contexts','integration_types'} & payload.keys()
 
 
@@ -40,7 +40,7 @@ def test_missing_scope_does_not_publish_globally():
 
 def test_unchanged_registration_does_not_write():
     r=runtime(existing=[{'name':name,'type':1,'description':'Banter',
-                         'default_member_permissions':'8','options':[]} for name in ['душни','недушни']])
+                         'default_member_permissions':'268435456','options':[]} for name in ['душни','недушни']])
     assert asyncio.run(sync_passive_commands(r.bot,r.command,r.env))
     assert not any(c[0]=='publish' for c in r.calls)
 

@@ -26,7 +26,7 @@ def runtime(monkeypatch, tmp_path):
     calls, sent = [], []
     async def respond(*args, **kwargs): calls.append(kwargs)
     async def send(text, **kwargs): sent.append((text, kwargs))
-    interaction = NS(guild=guild, channel_id=30, user=NS(guild_permissions=NS(administrator=True)),
+    interaction = NS(guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
                      response=NS(send_message=send))
     member = NS(id=2, bot=False, guild=guild)
     msg = NS(author=member, channel=NS(id=30), guild=guild, content='Как же вы все без меня справлялись',
@@ -47,14 +47,14 @@ def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
         await r.stop.callback(r.interaction, r.member)
         assert not r.calls[0]['still_active']()
     asyncio.run(run())
-    assert r.command.guild_only and r.command.default_permissions == {'administrator': True}
+    assert r.command.guild_only and r.command.default_permissions == {'manage_roles': True}
     assert all(kw == {'ephemeral': True, 'allowed_mentions': 'none'} for _, kw in r.sent)
 
 
-@pytest.mark.parametrize('case', ['nonadmin', 'dm', 'foreign', 'bot', 'foreign_member', 'missing_scope'])
+@pytest.mark.parametrize('case', ['nonmoderator', 'dm', 'foreign', 'bot', 'foreign_member', 'missing_scope'])
 def test_command_rejects_unauthorized_use(runtime, case):
     r = runtime
-    if case == 'nonadmin': r.interaction.user.guild_permissions.administrator = False
+    if case == 'nonmoderator': r.interaction.user.guild_permissions.manage_roles = False
     if case == 'dm': r.interaction.guild = None
     if case == 'foreign': r.interaction.guild = NS(id=11)
     if case == 'bot': r.member.bot = True
@@ -113,14 +113,14 @@ def test_simple_command_names_and_only_member_parameter(runtime):
     assert r.command.name == 'душни' and r.stop.name == 'недушни'
     assert list(inspect.signature(r.command.callback).parameters) == ['interaction', 'участник']
     assert list(inspect.signature(r.stop.callback).parameters) == ['interaction', 'участник']
-    assert r.stop.guild_only and r.stop.default_permissions == {'administrator': True}
+    assert r.stop.guild_only and r.stop.default_permissions == {'manage_roles': True}
 
 
-def test_nonadmin_cannot_disable_session(runtime):
+def test_nonmoderator_cannot_disable_session(runtime):
     r = runtime
     async def run():
         await r.command.callback(r.interaction, r.member)
-        r.interaction.user.guild_permissions.administrator = False
+        r.interaction.user.guild_permissions.manage_roles = False
         await r.stop.callback(r.interaction, r.member)
         assert r.bot._barman_passive[0].sessions
     asyncio.run(run())

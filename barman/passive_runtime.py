@@ -32,8 +32,8 @@ def install_passive(bot, env, home, discord, respond):
         async def hidden(text):
             await interaction.response.send_message(text, ephemeral=True, allowed_mentions=quiet)
         if (not in_scope(interaction.guild)
-                or not getattr(getattr(interaction.user, 'guild_permissions', None), 'administrator', False)):
-            await hidden('Команда доступна только администратору своего сервера.')
+                or not getattr(getattr(interaction.user, 'guild_permissions', None), 'manage_roles', False)):
+            await hidden('Нужно право «Управлять ролями» на своём сервере.')
             return
         if (участник.bot or getattr(getattr(участник, 'guild', None), 'id', None) != interaction.guild.id):
             await hidden('Выбери участника этого сервера, не бота.')
@@ -60,7 +60,7 @@ def install_passive(bot, env, home, discord, respond):
     ):
         callback.__annotations__['участник'] = discord.Member
         command = app_commands.Command(name=name, description=description, callback=callback)
-        command.default_permissions = discord.Permissions(administrator=True)
+        command.default_permissions = discord.Permissions(manage_roles=True)
         command.guild_only = True
         commands.append(command)
 
