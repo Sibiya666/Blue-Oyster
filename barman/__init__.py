@@ -412,7 +412,7 @@ async def _post_digest(bot, env: dict, discord, now) -> None:
     log.info("barman: digest posted: %d items, %d message(s), mention=%s", len(top), len(pages), bool(member))
 
 
-async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None, still_active=lambda: True, opening_history=None) -> bool:
+async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None, still_active=lambda: True, opening_history=None, draft_only=False) -> bool | str:
     """Короткая реплика бармена на сообщение завсегдатая: голос из SOUL.md, ответ реплаем без пинга."""
     import aiohttp
 
@@ -489,6 +489,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         if choice.get('finish_reason') == 'length': return False
         reply = clean_reply(choice["message"]["content"])
         if reply and still_active() and settings.active_at(datetime.now(timezone.utc)):
+            if draft_only:
+                return clean_answer(reply)
             await message.reply(clean_answer(reply), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             log.info("barman: commented on a message in %s", message.channel.id)
             return True
