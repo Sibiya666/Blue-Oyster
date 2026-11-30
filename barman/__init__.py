@@ -266,8 +266,8 @@ def register(ctx) -> None:
         for cmd in commands:
             cmd.default_permissions, cmd.guild_only = mod_perms, True
             bot.tree.add_command(cmd, override=True)
-        from .passive_runtime import install_passive
-        commands.append(install_passive(bot, env, home, discord, _comment))
+        from .passive_runtime import install_passive, sync_passive_commands
+        passive_commands = install_passive(bot, env, home, discord, _comment)
         # Voice is published only in its scope guild, independently of role permissions.
         from .voice_runtime import voice_commands
         from .voice_registration import sync_voice_commands
@@ -276,6 +276,7 @@ def register(ctx) -> None:
 
         async def sync_commands():
             await sync_app_commands(bot, commands, adapter)
+            await sync_passive_commands(bot, passive_commands, env)
             await sync_voice_commands(bot, voice, env)
 
         task = asyncio.get_running_loop().create_task(sync_commands())
