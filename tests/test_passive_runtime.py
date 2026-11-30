@@ -8,6 +8,13 @@ import pytest
 from barman.passive_runtime import install_passive
 
 
+async def until(predicate):
+    for _ in range(100):
+        if predicate(): return
+        await asyncio.sleep(0)
+    assert predicate(), 'async callback did not settle'
+
+
 @pytest.fixture
 def runtime(monkeypatch, tmp_path):
     class Range:
@@ -24,8 +31,20 @@ def runtime(monkeypatch, tmp_path):
              get_channel=lambda cid: NS(guild=guild))
     bot.add_listener = lambda fn, event: bot.listeners.update({event: fn})
     bot.remove_listener = lambda fn, event: bot.listeners.pop(event)
-    calls, sent, public, opening_calls, opening_replies = [], [], [], [], []
+    calls, sent, public, opening_calls, opening_replies, post_times = [], [], [], [], [], []
     clock = NS(now=datetime.now(timezone.utc))
+    sleepers = []
+    async def pause(seconds):
+        if seconds <= 0:
+            await asyncio.sleep(0)
+            return
+        future = asyncio.get_running_loop().create_future()
+        sleepers.append((clock.now + timedelta(seconds=seconds), future))
+        await future
+    def advance(seconds):
+        clock.now += timedelta(seconds=seconds)
+        for due, future in sleepers:
+            if due <= clock.now and not future.done(): future.set_result(None)
     monkeypatch.setattr('barman.passive_runtime.datetime', NS(now=lambda tz:clock.now))
     async def respond(*args, **kwargs):
         if kwargs.get('opening_history') is None:
@@ -34,22 +53,24 @@ def runtime(monkeypatch, tmp_path):
         opening_calls.append(kwargs)
         if not kwargs['still_active'](): return False
         text = opening_replies.pop(0) if opening_replies else f'Новая колкость номер {len(opening_calls)}.'
+        if kwargs.get('draft_only'):
+            return text
         try:
             await args[4].reply(text)
             return True
         except Exception:
             return False
     async def send(text, **kwargs): sent.append((text, kwargs))
-    async def post(text, **kwargs): public.append((text, kwargs))
-    interaction = NS(channel=NS(send=post), followup=NS(send=send), guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
+    async def post(text, **kwargs): public.append((text, kwargs)); post_times.append(clock.now)
+    interaction = NS(channel=NS(id=30, send=post), followup=NS(send=send), guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
                      response=NS(send_message=send))
     member = NS(id=2, bot=False, guild=guild, display_name='Fidel')
     msg = NS(author=member, channel=NS(id=30), guild=guild, content='Как же вы все без меня справлялись',
              webhook_id=None, mentions=[], reference=None)
     env = {'BARMAN_SCOPE_CHANNEL': '50'}
-    commands = install_passive(bot, env, tmp_path, discord, respond)
+    commands = install_passive(bot, env, tmp_path, discord, respond, interval=lambda:60, sleep=pause)
     return NS(bot=bot, env=env, discord=discord, respond=respond, home=tmp_path,
-              command=commands[0], stop=commands[1], interaction=interaction, member=member, msg=msg, calls=calls, sent=sent, public=public, clock=clock, opening_calls=opening_calls, opening_replies=opening_replies)
+              command=commands[0], stop=commands[1], interaction=interaction, member=member, msg=msg, calls=calls, sent=sent, public=public, clock=clock, opening_calls=opening_calls, opening_replies=opening_replies, pause=pause, advance=advance, sleepers=sleepers, post_times=post_times)
 
 
 def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
@@ -109,7 +130,7 @@ def test_reinstall_disables_old_pending_delivery(runtime):
         r.clock.now += timedelta(minutes=5)
         await r.bot.listeners['on_message'](r.msg)
         await asyncio.sleep(0)
-        install_passive(r.bot, r.env, r.home, r.discord, r.respond)
+        install_passive(r.bot, r.env, r.home, r.discord, r.respond, interval=lambda:60, sleep=r.pause)
         assert not r.calls[0]['still_active']()
         assert not r.bot._barman_passive[0].sessions
     asyncio.run(run())
@@ -118,7 +139,7 @@ def test_reinstall_disables_old_pending_delivery(runtime):
 def test_provider_failure_releases_pending_without_logging_body(runtime, caplog):
     r = runtime
     async def fail(*args, **kwargs): raise RuntimeError('private body')
-    r.command = install_passive(r.bot, r.env, r.home, r.discord, fail)[0]
+    r.command = install_passive(r.bot, r.env, r.home, r.discord, fail, interval=lambda:60, sleep=r.pause)[0]
     async def run():
         await r.command.callback(r.interaction, r.member)
         await asyncio.sleep(0)
@@ -206,13 +227,14 @@ def test_generated_opening_is_fresh_and_duplicate_is_regenerated_once(runtime):
     r.opening_replies[:] = ['Первая колкость.', 'Первая колкость.', 'Другая колкость.']
     async def run():
         await r.command.callback(r.interaction, r.member)
-        await asyncio.sleep(0)
-        r.clock.now += timedelta(minutes=5)
-        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) >= 3 and not r.bot._barman_passive[0].pending)
+        r.advance(60)
+        await until(lambda: len(r.public) == 2)
+        await r.stop.callback(r.interaction, r.member)
         await asyncio.sleep(0)
     asyncio.run(run())
     assert len(r.public) == 2 and r.public[0][0] != r.public[1][0]
-    assert len(r.opening_calls) == 3
+    assert 3 <= len(r.opening_calls) <= 4
     assert r.opening_calls[1]['opening_history'] == ('Первая колкость.',)
     assert not r.bot._barman_passive[0].pending
 
@@ -222,13 +244,12 @@ def test_repeated_model_output_is_never_posted_twice(runtime):
     r.opening_replies[:] = ['Одна колкость.'] * 3
     async def run():
         await r.command.callback(r.interaction, r.member)
-        await asyncio.sleep(0)
-        r.clock.now += timedelta(minutes=5)
-        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) == 3 and not r.bot._barman_passive[0].pending)
+        assert len(r.public) == 1
+        await r.stop.callback(r.interaction, r.member)
         await asyncio.sleep(0)
     asyncio.run(run())
     assert len(r.public) == 1 and len(r.opening_calls) == 3
-    assert 'Не удалось' in r.sent[-1][0]
     assert not r.bot._barman_passive[0].pending
 
 
@@ -239,9 +260,8 @@ def test_command_acknowledges_before_generation_and_stop_cancels_result(runtime)
         async def slow(*args, **kwargs):
             started.set()
             await finish.wait()
-            await args[4].reply('Новая колкость.')
-            return True
-        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow)
+            return 'Новая колкость.'
+        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
         await asyncio.wait_for(r.command.callback(r.interaction, r.member), timeout=1)
         await started.wait()
         assert r.sent and not r.public
@@ -269,13 +289,12 @@ def test_repeated_command_during_generation_does_not_cancel_first_result(runtime
         async def slow(*args, **kwargs):
             started.set()
             await finish.wait()
-            if kwargs['still_active'](): await args[4].reply('Новая колкость.')
-            return True
-        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow)
+            return 'Новая колкость.' if kwargs['still_active']() else False
+        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
         await r.command.callback(r.interaction, r.member)
         await started.wait()
         await r.command.callback(r.interaction, r.member)
-        assert 'Уже готовлю' in r.sent[-1][0]
+        assert 'уже активен' in r.sent[-1][0]
         finish.set()
         await asyncio.sleep(0)
         assert len(r.public) == 1
@@ -288,10 +307,67 @@ def test_deduplication_compares_visible_text_after_length_limit(runtime):
     r.opening_replies[:] = ['Повтор' * 45 + ' А.', 'Повтор' * 45 + ' Б.', 'Совсем другая колкость.']
     async def run():
         await r.command.callback(r.interaction, r.member)
-        await asyncio.sleep(0)
-        r.clock.now += timedelta(minutes=5)
-        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) >= 3 and not r.bot._barman_passive[0].pending)
+        r.advance(60)
+        await until(lambda: len(r.public) == 2)
+        await r.stop.callback(r.interaction, r.member)
         await asyncio.sleep(0)
     asyncio.run(run())
     assert len(r.public) == 2 and r.public[0][0] != r.public[1][0]
-    assert len(r.opening_calls) == 3
+    assert 3 <= len(r.opening_calls) <= 4
+
+
+def test_timer_continues_without_messages_and_stop_cancels_prefetched_reply(runtime):
+    r = runtime
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) >= 2 and not r.bot._barman_passive[0].pending)
+        r.advance(59)
+        await asyncio.sleep(0)
+        assert len(r.public) == 1
+        r.advance(1)
+        await until(lambda: len(r.public) == 2)
+        assert (r.post_times[1] - r.post_times[0]).total_seconds() == 60
+        await r.stop.callback(r.interaction, r.member)
+        r.advance(120)
+        await asyncio.sleep(0)
+        assert len(r.public) == 2 and not r.calls
+    asyncio.run(run())
+
+
+def test_default_random_intervals_cover_30_and_90_seconds(runtime, monkeypatch):
+    import itertools
+    r = runtime
+    choices = itertools.cycle((30, 90))
+    def random_interval(low, high):
+        assert (low, high) == (30, 90)
+        return next(choices)
+    monkeypatch.setattr('barman.passive_runtime.random.uniform', random_interval)
+    r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, r.respond, sleep=r.pause)
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) >= 2 and not r.bot._barman_passive[0].pending)
+        r.advance(30)
+        await until(lambda: len(r.public) == 2)
+        await until(lambda: len(r.opening_calls) >= 3 and not r.bot._barman_passive[0].pending)
+        r.advance(89)
+        await asyncio.sleep(0)
+        assert len(r.public) == 2
+        r.advance(1)
+        await until(lambda: len(r.public) == 3)
+        assert [(b-a).total_seconds() for a,b in zip(r.post_times,r.post_times[1:])] == [30,90]
+        await r.stop.callback(r.interaction, r.member)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('reason', ['expiry', 'scope'])
+def test_timer_never_posts_after_expiry_or_scope_loss(runtime, reason):
+    r = runtime
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.opening_calls) >= 2 and not r.bot._barman_passive[0].pending)
+        if reason == 'scope': r.bot.get_channel = lambda cid: None
+        r.advance(1800 if reason == 'expiry' else 60)
+        await until(lambda: not r.bot._barman_passive_tasks)
+        assert len(r.public) == 1
+    asyncio.run(run())

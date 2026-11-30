@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
+import random
 
 from .passive import PassiveMode
 
 log = logging.getLogger(__name__)
 
 
-def install_passive(bot, env, home, discord, respond):
+def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=None):
     from discord import app_commands
 
     # A repeated factory call must not leave duplicate listeners or requests alive.
@@ -19,8 +20,18 @@ def install_passive(bot, env, home, discord, respond):
         old_mode, old_listener = previous
         old_mode.sessions.clear()
         bot.remove_listener(old_listener, 'on_message')
+    for old_task in getattr(bot, '_barman_passive_tasks', ()):
+        old_task.cancel()
     mode = PassiveMode()
     tasks = set()
+    campaigns = {}
+    reserved = {}
+    generation_lock = asyncio.Lock()
+    pause = sleep or asyncio.sleep
+    interval = interval or (lambda: random.uniform(30, 90))
+
+    def schedule(token):
+        token.next_at = datetime.now(timezone.utc) + timedelta(seconds=max(30, min(90, interval())))
 
     def in_scope(guild):
         scope_id = env.get('BARMAN_SCOPE_CHANNEL') or env.get('BARMAN_ROLES_CHANNEL', '')
@@ -38,6 +49,12 @@ def install_passive(bot, env, home, discord, respond):
         if (участник.bot or getattr(getattr(участник, 'guild', None), 'id', None) != interaction.guild.id):
             await hidden('Выбери участника этого сервера, не бота.')
             return
+        key = (interaction.guild.id, interaction.channel_id, участник.id)
+        existing = mode.sessions.get(key)
+        if минуты and key in campaigns and existing and datetime.now(timezone.utc) < existing.until:
+            existing.until = datetime.now(timezone.utc) + timedelta(minutes=минуты)
+            await hidden('Режим уже активен, продлён на 30 минут. Следующие колкости придут автоматически.')
+            return
         if минуты and mode.pending:
             await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
             return
@@ -46,12 +63,18 @@ def install_passive(bot, env, home, discord, respond):
         except ValueError as error:
             await hidden(str(error))
             return
+        if not минуты:
+            old_task = campaigns.pop(key, None)
+            if old_task:
+                old_task.cancel()
+                if not generation_lock.locked():
+                    mode.finish()
         token = (mode.begin_opening(interaction.guild.id, interaction.channel_id, участник.id,
                                     datetime.now(timezone.utc)) if минуты else None)
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. '
                 + ('Готовлю новую колкость. ' if token else '')
-                + 'Дальше не чаще раза в 5 минут, без пингов. Отключить: /недушни.')
+                + 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. Отключить: /недушни.')
         try:
             await hidden(text)
         except BaseException:
@@ -71,43 +94,82 @@ def install_passive(bot, env, home, discord, respond):
         async def opening():
             from types import SimpleNamespace
             from .digest import sanitize
-            posted = duplicate = False
+            first = True
+            candidate = normalized = None
+
+            async def wait_until_due():
+                while active() and token.next_at is not None:
+                    remaining = (token.next_at - datetime.now(timezone.utc)).total_seconds()
+                    if remaining <= 0:
+                        break
+                    await pause(remaining)
+
             try:
                 name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
-
-                async def publish(text, **kwargs):
-                    nonlocal posted, duplicate
-                    if not active():
-                        return
-                    body = sanitize(text, 300 - len(name) - 2)
-                    normalized = ' '.join(body.casefold().split())
-                    if any(normalized == ' '.join(old.casefold().split()) for old in mode.openings):
-                        duplicate = True
-                        raise ValueError('duplicate opening')
-                    await interaction.channel.send(f'{name}, {body}', allowed_mentions=quiet)
-                    mode.openings.append(body)
-                    posted = True
-
                 message = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
-                                          author=участник, content='', webhook_id=None, reply=publish)
-                for attempt in range(2):
-                    duplicate = False
-                    await respond(bot, env, home, discord, message, passive=token, still_active=active,
-                                  opening_history=tuple(mode.openings))
-                    if posted or not duplicate or not active():
-                        break
-            except Exception:
-                log.warning('barman: opening generation failed')
+                                          author=участник, content='', webhook_id=None)
+                while active():
+                    delivered = False
+                    candidate = normalized = None
+                    async with generation_lock:
+                        if not active():
+                            break
+                        mode.pending = True
+                        try:
+                            async def generate():
+                                nonlocal candidate, normalized
+                                for attempt in range(2):
+                                    history = tuple(mode.openings) + tuple(reserved.values())
+                                    text = await respond(bot, env, home, discord, message, passive=token,
+                                                         still_active=active, opening_history=history,
+                                                         draft_only=True)
+                                    if not isinstance(text, str) or not text.strip() or not active():
+                                        return
+                                    body = sanitize(text, 300 - len(name) - 2)
+                                    norm = ' '.join(body.casefold().split())
+                                    if norm in reserved or any(norm == ' '.join(old.casefold().split()) for old in mode.openings):
+                                        continue
+                                    candidate, normalized = body, norm
+                                    reserved[norm] = body
+                                    return
+                            await asyncio.wait_for(generate(), timeout=15)
+                        except Exception:
+                            log.warning('barman: periodic banter generation failed')
+                        finally:
+                            mode.finish()
+                    if candidate is not None and active():
+                        if not first:
+                            await wait_until_due()
+                        if not active():
+                            break
+                        try:
+                            await asyncio.wait_for(interaction.channel.send(f'{name}, {candidate}',
+                                                                           allowed_mentions=quiet), timeout=5)
+                            mode.openings.append(candidate)
+                            delivered = True
+                        except Exception:
+                            log.warning('barman: periodic banter delivery failed')
+                    if not delivered and first and active():
+                        try:
+                            await interaction.followup.send('Не удалось подготовить колкость. Попробую снова автоматически.',
+                                                            ephemeral=True, allowed_mentions=quiet)
+                        except Exception:
+                            log.warning('barman: opening failure notification failed')
+                    if normalized:
+                        reserved.pop(normalized, None)
+                    schedule(token)
+                    if not delivered:
+                        await wait_until_due()
+                    first = False
+                    await pause(0)
             finally:
-                mode.finish()
-            if not posted and active():
-                try:
-                    await interaction.followup.send('Не удалось подготовить новую колкость. Попробуй позже.',
-                                                    ephemeral=True, allowed_mentions=quiet)
-                except Exception:
-                    log.warning('barman: opening failure notification failed')
+                if normalized:
+                    reserved.pop(normalized, None)
+                if campaigns.get(key) is asyncio.current_task():
+                    campaigns.pop(key, None)
 
         task = asyncio.create_task(opening())
+        campaigns[key] = task
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
@@ -144,7 +206,13 @@ def install_passive(bot, env, home, discord, respond):
                     and mode.valid(message, token, datetime.now(timezone.utc)))
         async def run():
             try:
-                await respond(bot, env, home, discord, message, passive=token, still_active=active)
+                async with generation_lock:
+                    if active():
+                        mode.pending = True
+                        posted = await asyncio.wait_for(respond(bot, env, home, discord, message,
+                                                                passive=token, still_active=active), timeout=15)
+                        if posted and active():
+                            schedule(token)
             except Exception:
                 log.warning('barman: passive reply failed')
             finally:
@@ -155,6 +223,7 @@ def install_passive(bot, env, home, discord, respond):
 
     bot.add_listener(on_message, 'on_message')
     bot._barman_passive = (mode, on_message)
+    bot._barman_passive_tasks = tasks
     return commands
 
 
