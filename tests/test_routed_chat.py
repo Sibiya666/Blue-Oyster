@@ -111,6 +111,7 @@ def test_routed_search_permission_does_not_require_general_chat_access(tmp_path)
     asyncio.run(r.listeners['on_message'](r.message))
     assert not r.calls and len(r.search_calls)==1
     assert 'Person' not in r.search_calls[0][0]
+    assert r.search_calls[0][1]['skills_session'].key==('10','30','8')
     assert r.sent==[(30,'Подтверждённый ответ.\n<https://example.com/source>')]
 
 
