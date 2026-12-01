@@ -271,7 +271,7 @@ def redact(text: str, env: dict) -> str:
 
 
 async def answer_owner(message, text: str, env: dict, home: Path, *, history=None,
-                       link_only=False, before_send=None, link_context=None) -> str | None:
+                       link_only=False, before_send=None, link_context=None, soul_text=None) -> str | None:
     import aiohttp
     history = [{"role": m["role"], "content": redact(m["content"], env)} for m in (history or [])
                if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
@@ -287,7 +287,8 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
     result = {"prose": "С поиском сейчас не вышло. Попробуй позже.", "source": None,
               "web_search_requests": None, "generation_id": "", "assessment_generation_id": "", "status": "search_error", "reason": "request_failed", "evidence_chars": 0}
     try:
-        soul = "" if link_only else (home / "SOUL.md").read_text(encoding="utf-8")
+        soul = "" if link_only else (soul_text if soul_text is not None else
+                                    (home / "SOUL.md").read_text(encoding="utf-8"))
         model = env.get("BARMAN_SEARCH_MODEL") or env.get("BARMAN_COMMENT_MODEL") or "anthropic/claude-haiku-5.5"
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             async def request(body):
