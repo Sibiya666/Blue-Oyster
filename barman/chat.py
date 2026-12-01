@@ -423,7 +423,8 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
             mentioned=bool(self_id and any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])))
             if not self_id or (not contextual and not mentioned):
                 return {"action": "skip", "reason": "barman: no mention"}
-            text = (getattr(message, "content", "") or "").replace(f"<@{self_id}>", "").replace(f"<@!{self_id}>", "").strip()
+            from .common_context import strip_bot_mentions
+            text = strip_bot_mentions(message,bot)
             allowed=bool(author and not getattr(author,'bot',True) and not getattr(message,'webhook_id',None)
                          and str(author.id) in policy.allowed_users.split(','))
             searchable=policy.can_search(message)
@@ -505,6 +506,7 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
 
     async def on_message(message):
         bot=get_bot();self_id=getattr(getattr(bot,'user',None),'id',None)
+        # Managed-role mentions stay on this SDK path; the gateway requires a user mention.
         if self_id and any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])):return
         await process(message,contextual=True)
 
