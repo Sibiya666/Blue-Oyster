@@ -140,6 +140,14 @@ def test_clarification_can_have_an_explanation_after_the_question():
     assert render_search_reply(data)["status"] == "clarification"
 
 
+def test_search_can_use_anonymized_route_persona_without_reading_original(reply_path):
+    state, run = reply_path
+    run('Найди дату',soul_text='Обезличенная персона')
+    prompt=state.posts[0]['json']['messages'][0]['content']
+    assert prompt.startswith('Обезличенная персона\n')
+    assert 'Персона' not in prompt
+
+
 def test_failed_search_is_reformulated_once_with_private_dialogue_and_revalidated(reply_path, caplog):
     state, run = reply_path
     first = result(kind="not_found", answer="Не нашла.", url="", quote="")
