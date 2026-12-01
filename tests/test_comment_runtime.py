@@ -55,6 +55,8 @@ def test_comment_context_is_anonymized_and_reply_is_at_most_two_sentences(runtim
     payload=json.dumps(runtime.requests[0]['json'],ensure_ascii=False)
     assert 'OwnerPrivate' not in payload and 'FidelPrivate' not in payload
     assert runtime.sent==['Одна фраза. Вторая.']
+    assert 'баттл' not in payload.lower()
+    assert 'подколи по-доброму' not in payload  # Temporary conversation uses its own task.
 
 
 def test_comment_permission_expiring_during_generation_prevents_send(runtime):
@@ -96,6 +98,8 @@ def test_passive_uses_current_message_only_and_overrides_friendly_task(runtime):
     assert len(r.requests) == 1
     payload = r.requests[0]['json']
     assert 'пассивно-агрессивной' in payload['messages'][0]['content']
+    assert 'подколи по-доброму' not in json.dumps(payload, ensure_ascii=False)
+    assert 'поддержи шутку' in payload['messages'][1]['content']
     assert 'будь на стороне Владелец' not in payload['messages'][0]['content']
     assert 'FidelPrivate' not in json.dumps(payload)
     assert 'OwnerPrivate' not in json.dumps(payload)

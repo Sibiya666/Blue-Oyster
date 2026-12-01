@@ -461,10 +461,13 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             if bot.user and author.id == bot.user.id: return 'Бармен'
             return 'Другой участник'
         context = [(label(m.author), scrub(m.content)) for m in reversed(recent)]
-        msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
-                              conversational=settings.until is not None and passive is None)
+        task = None
         if passive is not None:
-            from .passive import STYLE
+            from .passive import REPLY_TASK, STYLE
+            task = REPLY_TASK
+        msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
+                              conversational=settings.until is not None and passive is None, task=task)
+        if passive is not None:
             msgs[0]["content"] += "\n" + STYLE
         if opening_history is not None:
             import json
