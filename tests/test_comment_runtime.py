@@ -209,3 +209,19 @@ def test_battle_examples_reach_only_passive_replies(runtime):
     r.requests.clear()
     r.run()
     assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']
+
+
+@pytest.mark.parametrize('level', [1, 2, 3])
+def test_level_controls_idle_pool_and_contextual_reviewer(runtime, level):
+    from barman.passive import IDLE_LINES, LEVEL_TONE, LOW_LINES, MEDIUM_LINES, Session, idle_line
+    pool = {1: LOW_LINES, 2: MEDIUM_LINES, 3: IDLE_LINES}[level]
+    assert len(set(pool)) >= 22
+    assert idle_line(pool[1:], level) == pool[0]
+    r = runtime
+    r.message.content = 'Билд не открывал, но точно говно'
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30), level=level)
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+    prompt = r.requests[0]['json']['messages'][0]['content']
+    assert LEVEL_TONE[level] in prompt
+    assert ('Учебный пример' in prompt) == (level == 3)
+    assert json.loads(r.requests[1]['json']['messages'][1]['content'])['tone'] == LEVEL_TONE[level]
