@@ -25,6 +25,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
     mode = PassiveMode()
     tasks = set()
     campaigns = {}
+    skill_revision = 0
     reserved = {}
     generation_lock = asyncio.Lock()
     pause = sleep or asyncio.sleep
@@ -125,6 +126,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             break
                         mode.pending = True
                         draft_level = token.level
+                        draft_revision = skill_revision
                         line, source_id = token.pending_line or (None, None)
                         token.pending_line = None
                         message.content = line or ''
@@ -155,7 +157,10 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await wait_until_due()
                         if not active():
                             break
-                        if draft_level != token.level or (line is None and token.pending_line is not None):
+                        from .yennifer_skill import recent, repeated
+                        if (draft_level != token.level or draft_revision != skill_revision
+                                or (line is None and token.pending_line is not None)
+                                or repeated(candidate, recent(home))):
                             reserved.pop(normalized, None)
                             normalized = None
                             continue
@@ -169,6 +174,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await asyncio.wait_for(delivery, timeout=5)
                             mode.openings.append(candidate)
                             delivered = True
+                            from .yennifer_skill import published
+                            published(home, candidate)
                         except Exception:
                             log.warning('barman: periodic banter delivery failed')
                     if not delivered and first and active():
@@ -214,6 +221,25 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         command.guild_only = True
         commands.append(command)
 
+    async def correct(interaction, правило: str):
+        nonlocal skill_revision
+        from .yennifer_skill import add_rule
+        owner = env.get("BARMAN_SEARCH_OWNER", "0")
+        if not in_scope(interaction.guild) or owner == "0" or str(interaction.user.id) != owner:
+            result = "Править навык может только владелец на своём сервере."
+        else:
+            try:
+                add_rule(home, правило)
+                skill_revision += 1
+                result = "Правка сохранена. Йенифер применит её при следующей генерации."
+            except ValueError as error:
+                result = str(error)
+        await interaction.response.send_message(result, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    correction = app_commands.Command(name="правка-душни", description="Йенифер: сохранить правило подачи", callback=correct)
+    correction.guild_only = True
+    commands.append(correction)
+
     async def on_message(message):
         if not in_scope(message.guild):
             return
@@ -226,8 +252,9 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             return
         original = message.content
         initial_level = token.level
+        initial_revision = skill_revision
         def active():
-            return (in_scope(message.guild) and message.content == original and token.level == initial_level
+            return (initial_revision == skill_revision and in_scope(message.guild) and message.content == original and token.level == initial_level
                     and mode.valid(message, token, datetime.now(timezone.utc)))
         async def run():
             try:
@@ -255,7 +282,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
 async def sync_passive_commands(bot, commands, env) -> bool:
     """Publish and bind only our server commands; leave voice and roles untouched."""
     from .reaction_roles import commands_to_push
-    names = {'пассив', 'душни', 'недушни'}
+    names = {'пассив', 'душни', 'недушни', 'правка-душни'}
     fields = {'name', 'description', 'type', 'options', 'default_member_permissions',
               'name_localizations', 'description_localizations', 'nsfw'}
     try:

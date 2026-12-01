@@ -72,7 +72,7 @@ def runtime(monkeypatch, tmp_path):
     env = {'BARMAN_SCOPE_CHANNEL': '50'}
     commands = install_passive(bot, env, tmp_path, discord, respond, interval=lambda:60, sleep=pause)
     return NS(bot=bot, env=env, discord=discord, respond=respond, home=tmp_path,
-              command=commands[0], stop=commands[1], interaction=interaction, member=member, msg=msg, calls=calls, sent=sent, public=public, clock=clock, opening_calls=opening_calls, opening_replies=opening_replies, pause=pause, advance=advance, sleepers=sleepers, post_times=post_times)
+              command=commands[0], stop=commands[1], correction=commands[2], interaction=interaction, member=member, msg=msg, calls=calls, sent=sent, public=public, clock=clock, opening_calls=opening_calls, opening_replies=opening_replies, pause=pause, advance=advance, sleepers=sleepers, post_times=post_times)
 
 
 def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
@@ -263,7 +263,7 @@ def test_command_acknowledges_before_generation_and_stop_cancels_result(runtime)
             started.set()
             await finish.wait()
             return 'Новая колкость.'
-        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
+        r.command, r.stop, r.correction = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
         await asyncio.wait_for(r.command.callback(r.interaction, r.member), timeout=1)
         await started.wait()
         assert r.sent and not r.public
@@ -292,7 +292,7 @@ def test_repeated_command_during_generation_does_not_cancel_first_result(runtime
             started.set()
             await finish.wait()
             return 'Новая колкость.' if kwargs['still_active']() else False
-        r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
+        r.command, r.stop, r.correction = install_passive(r.bot, r.env, r.home, r.discord, slow, interval=lambda:60, sleep=r.pause)
         await r.command.callback(r.interaction, r.member)
         await started.wait()
         await r.command.callback(r.interaction, r.member)
@@ -345,7 +345,7 @@ def test_default_random_intervals_cover_30_and_90_seconds(runtime, monkeypatch):
         assert (low, high) == (30, 90)
         return next(choices)
     monkeypatch.setattr('barman.passive_runtime.random.uniform', random_interval)
-    r.command, r.stop = install_passive(r.bot, r.env, r.home, r.discord, r.respond, sleep=r.pause)
+    r.command, r.stop, r.correction = install_passive(r.bot, r.env, r.home, r.discord, r.respond, sleep=r.pause)
     async def run():
         await r.command.callback(r.interaction, r.member)
         await until(lambda: len(r.opening_calls) >= 2 and not r.bot._barman_passive[0].pending)
@@ -410,3 +410,16 @@ def test_switch_level_discards_prepared_hard_draft(runtime):
         await r.stop.callback(r.interaction, r.member)
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("author,guild,accepted", [(41, 10, True), (42, 10, False), (41, 11, False)])
+def test_only_configured_owner_can_teach_in_scope(runtime, author, guild, accepted):
+    r = runtime
+    r.env["BARMAN_SEARCH_OWNER"] = "41"
+    r.interaction.user.id = author
+    r.interaction.guild = NS(id=guild)
+    asyncio.run(r.correction.callback(r.interaction, "Оставляй разворот на конец"))
+    path = r.home / "skills/yennifer-dushni/SKILL.md"
+    assert path.exists() == accepted
+    if accepted:
+        assert "Оставляй разворот на конец" in path.read_text()
+    assert r.sent[-1][1]["ephemeral"]

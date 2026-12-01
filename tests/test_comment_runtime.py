@@ -130,7 +130,9 @@ def test_generated_opening_uses_only_recent_roasts_not_target_message(runtime):
     asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
                                 opening_history=('Предыдущая колкость.',)))
     from barman.passive import IDLE_LINES
-    assert not r.requests and r.sent[0] in IDLE_LINES
+    assert len(r.requests) == 2 and r.sent[0] not in IDLE_LINES
+    assert "PRIVATE_TARGET" not in json.dumps(r.requests)
+    assert "source" not in json.loads(r.requests[1]["json"]["messages"][1]["content"])
 
 
 def test_opening_can_be_generated_without_publishing_until_timer(runtime):
@@ -140,7 +142,7 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
     result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                         passive=token, opening_history=(), draft_only=True))
     from barman.passive import IDLE_LINES, idle_line
-    assert result in IDLE_LINES and not r.sent and not r.requests
+    assert result and result not in IDLE_LINES and not r.sent and len(r.requests) == 2
     assert idle_line(IDLE_LINES[1:]) == IDLE_LINES[0]
 
 @pytest.mark.parametrize('verdicts,expected', [
@@ -205,7 +207,7 @@ def test_battle_examples_reach_only_passive_replies(runtime):
     assert prompt.count('Учебный пример приёма') == 1 and 'ипотеку' in prompt
     r.requests.clear()
     asyncio.run(barman._comment(*args, passive=token, opening_history=()))
-    assert not r.requests
+    assert len(r.requests) == 2
     r.requests.clear()
     r.run()
     assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']
@@ -240,9 +242,9 @@ def test_music_profiles_cover_all_artists_and_inputs():
     ('Корону нарисовал сам, а подданных так и не дорисовал. Королевство в одном лице.',
      'SHORT',
      'Корону нарисовал сам, а подданных так и не дорисовал.'),
-    ('Теперь поражение грузится быстрее, то есть проигрываешь ты по-прежнему.',
-     'CUT Теперь поражение грузится быстрее', 'Теперь поражение грузится быстрее.'),
-    ('Корону поправь. Ценник в кадре.', 'OK', 'Корону поправь. Ценник в кадре.'),
+    ('Твой тост скинул пену, то есть проигрываешь ты по-прежнему.',
+     'CUT Твой тост скинул пену', 'Твой тост скинул пену.'),
+    ('Подвинь трон. Кассиру тесно.', 'OK', 'Подвинь трон. Кассиру тесно.'),
 ])
 def test_passive_editor_keeps_only_the_finished_punch(runtime, draft, decision, expected):
     from barman.passive import Session
@@ -258,3 +260,16 @@ def test_editor_cannot_invent_or_cut_inside_word():
     from barman.passive import cut_punch
     assert cut_punch('Корону поправь. Ценник в кадре.', 'CUT Совсем другое.') is None
     assert cut_punch('Корону поправь. Ценник в кадре.', 'CUT Коро') is None
+
+@pytest.mark.parametrize("opening", [None, ()])
+def test_owner_skill_and_copied_line_retry(runtime, opening):
+    from barman.passive import Session, IDLE_LINES
+    from barman.yennifer_skill import add_rule
+    r = runtime
+    add_rule(r.home, "Заканчивай на ударном слове")
+    r.answers.extend([IDLE_LINES[0], "Даже эхо попросило пересдачу."])
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
+                                         opening_history=opening, draft_only=True))
+    assert result == "Даже эхо попросило пересдачу."
+    assert "Заканчивай на ударном слове" in r.requests[0]["json"]["messages"][0]["content"]
