@@ -148,6 +148,24 @@ def test_search_can_use_anonymized_route_persona_without_reading_original(reply_
     assert 'Персона' not in prompt
 
 
+def test_shared_context_reaches_search_and_assessment_as_data(reply_path):
+    state,run=reply_path
+    context='{"shared_channel_context":[{"speaker":"Участник 1","text":"Когда релиз?"}]}'
+    run('Почему не ответила?',conversation_context=context)
+    assert len(state.posts)==2
+    for post in state.posts:
+        messages=post['json']['messages']
+        assert messages[1]=={'role':'user','content':context}
+        assert 'shared_channel_context' in messages[0]['content']
+
+
+def test_ordinary_search_cannot_publish_with_stale_context(reply_path):
+    state,run=reply_path
+    async def stale():return False
+    assert run('Когда релиз?',before_send=stale) is None
+    assert state.replies==[]
+
+
 def test_failed_search_is_reformulated_once_with_private_dialogue_and_revalidated(reply_path, caplog):
     state, run = reply_path
     first = result(kind="not_found", answer="Не нашла.", url="", quote="")

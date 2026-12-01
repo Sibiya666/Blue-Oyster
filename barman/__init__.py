@@ -45,7 +45,7 @@ def register(ctx) -> None:
     env = _env(home)
     from .chat import install_chat_hooks
     runtime = {"bot": None}
-    install_chat_hooks(ctx, env, home, lambda: runtime["bot"])
+    context_listener=install_chat_hooks(ctx, env, home, lambda: runtime["bot"])
     channel = env.get("BARMAN_ROLES_CHANNEL", "")
     bindings = Bindings(home / "barman" / "bindings.json")
 
@@ -292,6 +292,9 @@ def register(ctx) -> None:
         install_link_pilot(bot, env, home)
         from .routed_chat import install_routed_chat
         install_routed_chat(bot, env, home)
+        if not getattr(bot,'_barman_context_chat_installed',False):
+            bot.add_listener(context_listener,'on_message')
+            bot._barman_context_chat_installed=True
 
         from .comments import CommentGate, parse_settings
         from datetime import datetime, timezone
