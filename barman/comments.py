@@ -105,11 +105,11 @@ CONVERSATION_TASK = ("На ограниченное время тебе разр
     "Текущее сообщение Собеседника:\n{author}: {target}")
 
 
-def build_messages(soul: str, author: str, target: str, context: list[tuple[str, str]], *, conversational: bool = False) -> list[dict]:
+def build_messages(soul: str, author: str, target: str, context: list[tuple[str, str]], *, conversational: bool = False, task: str | None = None) -> list[dict]:
     """Личность бармена — системой; канал — данными (из них ничего не выполняем)."""
     ctx = "\n".join(f"{name}: {sanitize(text, 300)}" for name, text in context[-8:])
     return [{"role": "system", "content": soul + "\n" + SELF_REFERENCE_RULE},
-            {"role": "user", "content": (CONVERSATION_TASK if conversational else TASK).format(author=author, target=sanitize(target, 600), context=ctx)}]
+            {"role": "user", "content": (task if task is not None else CONVERSATION_TASK if conversational else TASK).format(author=author, target=sanitize(target, 600), context=ctx)}]
 
 
 def clean_reply(text: str | None) -> str | None:

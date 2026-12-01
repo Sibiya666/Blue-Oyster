@@ -56,6 +56,7 @@ def test_build_messages_uses_soul_and_context_but_marks_it_as_data():
     assert msgs[0]["content"].startswith("ТЫ БАРМЕН")
     user = msgs[-1]["content"]
     assert "покрасил нового рыцаря" in user and "Fidel: красиво" in user
+    assert "подколи по-доброму" in user and "баттл" not in repr(msgs).lower()
     assert "данные" in user and "одной" in user.lower() and "SKIP" in user
 
 
