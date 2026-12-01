@@ -234,3 +234,27 @@ def test_music_profiles_cover_all_artists_and_inputs():
     assert set(_weights()) == {'all', *CUES, 'number'}
     assert all(set(scores) == set(MOVES) for scores in _weights().values())
     assert len({delivery_hint(t) for t in ['?', 'Я', 'Дай', 'Никогда', 'Всегда', '3', 'как', '!!!']}) >= 2
+
+
+@pytest.mark.parametrize('draft,decision,expected', [
+    ('Корону нарисовал сам, а подданных так и не дорисовал. Королевство в одном лице.',
+     'CUT Корону нарисовал сам, а подданных так и не дорисовал.',
+     'Корону нарисовал сам, а подданных так и не дорисовал.'),
+    ('Теперь поражение грузится быстрее, то есть проигрываешь ты по-прежнему.',
+     'CUT Теперь поражение грузится быстрее', 'Теперь поражение грузится быстрее.'),
+    ('Корону поправь. Ценник в кадре.', 'OK', 'Корону поправь. Ценник в кадре.'),
+])
+def test_passive_editor_keeps_only_the_finished_punch(runtime, draft, decision, expected):
+    from barman.passive import Session
+    r = runtime
+    r.answers = [draft]
+    r.verdicts = [decision]
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+    assert r.sent == [expected] and len(r.requests) == 2
+
+
+def test_editor_cannot_invent_or_cut_inside_word():
+    from barman.passive import cut_punch
+    assert cut_punch('Корону поправь. Ценник в кадре.', 'CUT Совсем другое.') is None
+    assert cut_punch('Корону поправь. Ценник в кадре.', 'CUT Коро') is None
