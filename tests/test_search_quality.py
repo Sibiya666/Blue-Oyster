@@ -84,7 +84,7 @@ def test_invalid_or_truncated_payload_is_not_published_as_facts():
 @pytest.fixture
 def reply_path(tmp_path, monkeypatch):
     from barman.chat import answer_owner
-    state = NS(data=result(), responses=[], assessments=[], current_data=None, posts=[], replies=[], fail_delivery=False)
+    state = NS(data=result(), responses=[], assessments=[], selections=[], current_data=None, posts=[], replies=[], fail_delivery=False,on_delivery=None)
 
     class Context:
         def __init__(self, value): self.value = value
@@ -94,6 +94,11 @@ def reply_path(tmp_path, monkeypatch):
     def post(url, **kwargs):
         state.posts.append(kwargs)
         async def response_json():
+            try:selector='inventory' in json.loads(kwargs['json']['messages'][-1]['content'])
+            except (ValueError,TypeError):selector=False
+            if selector:
+                return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(
+                    state.selections.pop(0) if state.selections else {'use':[]})}}]}
             if "tools" not in kwargs["json"]:
                 data = state.assessments.pop(0) if state.assessments else state.current_data
             else:
@@ -112,6 +117,7 @@ def reply_path(tmp_path, monkeypatch):
     async def send(text, **kwargs):
         if state.fail_delivery: raise RuntimeError("delivery failed")
         state.replies.append(text)
+        if state.on_delivery:state.on_delivery()
         return NS(id=2)
 
     def run(text, **kwargs):
@@ -367,3 +373,67 @@ def test_delivery_failure_is_not_logged_as_success(reply_path, caplog):
     caplog.set_level(logging.INFO, logger="barman.chat")
     with pytest.raises(RuntimeError, match="delivery failed"): run("Проверь")
     assert audit(caplog)["delivered"] is False
+
+
+def skill_turn(home):
+    from barman.skills import authorize_skills
+    g=NS(id=10,members=[]);channel=NS(id=20,guild=g)
+    message=NS(id=1,author=NS(id=7,bot=False,name='Person'),guild=g,channel=channel,
+               content='Как проверять результат?',webhook_id=None)
+    async def fetch(mid):return message
+    channel.fetch_message=fetch
+    env={'DISCORD_ALLOWED_USERS':'7'}
+    session=authorize_skills(message,env,home,scope_guild=g)
+    def native(root,action,name,content=None):
+        p=root/'skills'/name/'SKILL.md'
+        if action=='view':return {'success':True,'content':p.read_text(),'path':str(p)}
+        p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content)
+        return {'success':True}
+    session.native=native
+    return message,session
+
+
+def skill_result():
+    data=result();payload=json.loads(data['choices'][0]['message']['content'])
+    payload['skill_update']={'name':'check-result','description':'Проверка результата','steps':'Уточни вопрос. Проверь источник.'}
+    data['choices'][0]['message']['content']=json.dumps(payload)
+    return data
+
+
+def test_verified_skill_saved_only_after_delivery(reply_path,tmp_path):
+    state,run=reply_path;message,session=skill_turn(tmp_path)
+    state.data=skill_result()
+    run('Как проверять результат?',skills_session=session)
+    assert state.replies and session.inventory()[0]['name']=='check-result'
+    assert all('skill_update' not in reply for reply in state.replies)
+
+
+@pytest.mark.parametrize('kind',['failed_delivery','edited_on_delivery','unverified'])
+def test_no_skill_persistence_for_undelivered_stale_or_unverified_answer(reply_path,tmp_path,kind):
+    state,run=reply_path;message,session=skill_turn(tmp_path);state.data=skill_result()
+    if kind=='failed_delivery':state.fail_delivery=True
+    elif kind=='edited_on_delivery':state.on_delivery=lambda:setattr(message,'content','изменено')
+    else:state.data['choices'][0]['message']['annotations']=[]
+    if kind=='failed_delivery':
+        with pytest.raises(RuntimeError):run('Как проверять результат?',skills_session=session)
+    else:run('Как проверять результат?',skills_session=session)
+    assert not session.inventory()
+
+
+def test_existing_skills_are_loaded_without_extra_search_or_authorization_tools(reply_path,tmp_path):
+    state,run=reply_path;message,seed=skill_turn(tmp_path)
+    asyncio.run(seed.save({'name':'check-result','description':'Проверка результата','steps':'Сначала уточни вопрос.'}))
+    message,session=skill_turn(tmp_path);state.selections=[{'use':['check-result']}]
+    run('Как проверять результат?',skills_session=session)
+    assert session.used==1
+    assert len([p for p in state.posts if 'tools' in p['json']])==1
+    assert len(state.posts)==3
+    assert all(p['json']['tools'][0]['type']=='openrouter:web_search' for p in state.posts if 'tools' in p['json'])
+    assert 'Сначала уточни вопрос' in state.posts[1]['json']['messages'][1]['content']
+
+
+def test_link_pilot_never_receives_or_writes_skills(reply_path,tmp_path):
+    state,run=reply_path;message,session=skill_turn(tmp_path);state.data=skill_result()
+    run('Когда релиз?',skills_session=session,link_only=True)
+    assert not session.inventory()
+    assert all('Автоматические навыки' not in p['json']['messages'][0]['content'] for p in state.posts)

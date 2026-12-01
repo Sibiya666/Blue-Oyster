@@ -279,8 +279,11 @@ def redact(text: str, env: dict) -> str:
 
 async def answer_owner(message, text: str, env: dict, home: Path, *, history=None,
                        link_only=False, before_send=None, link_context=None, soul_text=None,
-                       conversation_context=None) -> str | None:
+                       conversation_context=None,skills_session=None) -> str | None:
     import aiohttp
+    from .skills import add_skill_context,skill_proposal
+    if link_only:skills_session=None
+    proposal=None
     history = [{"role": m["role"], "content": redact(m["content"], env)} for m in (history or [])
                if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     text = redact(text, env)
@@ -301,6 +304,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         model = env.get("BARMAN_SEARCH_MODEL") or env.get("BARMAN_COMMENT_MODEL") or "anthropic/claude-haiku-5.5"
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             async def request(body):
+                if skills_session and not await skills_session.current():raise ValueError('skill turn expired')
                 async with http.post("https://openrouter.ai/api/v1/chat/completions", json=body,
                                      headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"},
                                      allow_redirects=False) as response:
@@ -309,8 +313,11 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
                         raise ValueError("unexpected search response")
                     return await response.json()
 
+            learned=await skills_session.select(request,model,text) if skills_session else []
+
             for attempt in range(2):
                 body = build_request(soul, text, model, history=history, conversation_context=conversation_context)
+                if skills_session:add_skill_context(body,learned)
                 if link_only and link_context:
                     body["messages"][0]["content"] += "\n\n" + LINK_CONTEXT_RULES
                     body["messages"].insert(1, link_message)
@@ -325,6 +332,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
                 result = {"prose": "С поиском сейчас не вышло. Попробуй позже.", "source": None,
                           **attempt_audit, "evidence_chars": 0}
                 data = await request(body)
+                proposal=skill_proposal(data) if skills_session else None
                 result = render_search_reply(data, env=env)
                 sources = search_excerpts(data, env)
                 assessment = None
@@ -336,10 +344,12 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
                     candidate = redact(str(data["choices"][0]["message"].get("content") or ""), env)[:2000]
                     assessment_body = build_assessment_request(text, model, sources, history=history, candidate=candidate,
                                                                conversation_context=conversation_context)
+                    if skills_session:add_skill_context(assessment_body,learned)
                     if link_only and link_context:
                         assessment_body["messages"][0]["content"] += "\n\n" + LINK_CONTEXT_RULES
                         assessment_body["messages"].insert(1, link_message)
                     assessment = await request(assessment_body)
+                    proposal=skill_proposal(assessment) if skills_session else None
                     if not isinstance(assessment, dict) or not assessment.get("choices"):
                         raise ValueError("empty assessment")
                     result = render_search_reply(data, env=env, assessment=assessment)
@@ -370,6 +380,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
              "attempts": attempts,
              "history_messages": len(history), "web_search_requests": result["web_search_requests"],
              "context_chars": len(conversation_context or ''),
+             "skills_used": skills_session.used if skills_session else 0,
              "status": result["status"], "reason": result["reason"], "evidence_chars": result["evidence_chars"], "chars": len(reply),
              "prose_chars": len(result["prose"]), "sentences": len([p for p in re.split(
                  r"(?<=[!?])(?=[^!?])|(?<=\.)(?=\s|[А-ЯЁA-Z])|\n+", result["prose"]) if p.strip()])}
@@ -378,7 +389,8 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         audit["source"] = f"{url.scheme}://{url.netloc}{url.path}"
     if link_only:
         audit.update(prose_chars=0, sentences=0)
-    if (link_only and not reply) or (before_send and not await before_send()):
+    if ((link_only and not reply) or (before_send and not await before_send())
+        or (skills_session and not await skills_session.current())):
         audit.update(delivered=False, skipped=True)
         log.info("barman: reply_audit %s", redact(json.dumps(audit, ensure_ascii=True), env))
         return None
@@ -386,6 +398,8 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         sent = await message.reply(reply, mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
                                    suppress_embeds=True)
         audit.update(delivered=True, reply_message_id=str(getattr(sent, "id", "")))
+        if skills_session and result['status'] in ('grounded_search','chat','clarification'):
+            audit['skill_saved']=await skills_session.save(proposal)
     except Exception:
         audit["delivered"] = False
         raise
@@ -461,6 +475,10 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                                 options['conversation_context']=context.render()
                             if context.snapshots:
                                 options['before_send']=context.fresh
+                            from .skills import authorize_skills
+                            skills_session=authorize_skills(message,env,home,scope_guild=guild,destination=getattr(message,'channel',None),
+                                fresh=context.fresh if context.snapshots else None)
+                            if skills_session:options['skills_session']=skills_session
                             if answer:
                                 prose=await answer(message,current)
                             elif searchable:
@@ -475,12 +493,13 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                                     # Context has its own user-data boundary; the current request remains last.
                                     history=[*history[-6:],{'role':'user','content':context.render()}]
                                     soul+='\n'+common_context.CONTEXT_RULES
-                                prose=await generate_reply(prompt,history,soul,env)
+                                prose=await generate_reply(prompt,history,soul,env,skills_session=skills_session)
                                 if not isinstance(prose,str) or not prose.strip():return
                                 if context.snapshots and not await context.fresh():return
                                 import discord
                                 await message.reply(clean_answer(redact(prose,env)),mention_author=False,
                                                     allowed_mentions=discord.AllowedMentions.none(),suppress_embeds=True)
+                                if skills_session:await skills_session.save(skills_session.proposal)
                             if isinstance(prose, str):
                                 memory.remember(key, redact(current, env), redact(prose, env))
                     except Exception:
