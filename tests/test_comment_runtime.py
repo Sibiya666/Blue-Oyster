@@ -170,3 +170,15 @@ def test_passive_skip_is_final(runtime):
     token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
     asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
     assert len(r.requests) == 1 and not r.sent
+
+
+@pytest.mark.parametrize('verdict', ['Ок.', 'OK!', 'ok'])
+def test_passive_accepts_unambiguous_verdict(runtime, verdict):
+    from barman.passive import Session
+    r = runtime
+    r.verdicts = [verdict]
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    reply = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                        passive=token, opening_history=(), draft_only=True))
+    assert reply == 'Одна фраза. Вторая.'
+    assert len(r.requests) == 2

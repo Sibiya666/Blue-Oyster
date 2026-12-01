@@ -496,9 +496,14 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             for attempt in range(2 if passive is not None else 1):
                 if not active(): return False
                 choice = await complete(body)
-                if passive is not None and choice.get('finish_reason') not in ('stop', None, 'length'): return False
+                if passive is not None and choice.get('finish_reason') not in ('stop', None, 'length'):
+                    log.info('barman: passive generation stopped by provider')
+                    return False
                 raw = choice["message"]["content"]
-                if (raw or '').strip().upper().strip(" .!") == "SKIP": return False
+                if (raw or '').strip().upper().strip(" .!") == "SKIP":
+                    if passive is not None:
+                        log.info("barman: passive generator returned SKIP")
+                    return False
                 reply = clean_reply(raw) if choice.get('finish_reason') != 'length' else None
                 if reply:
                     reply = clean_answer(reply)
@@ -512,10 +517,17 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                         {"role": "system", "content": COHERENCE_CHECK},
                         {"role": "user", "content": json.dumps({"text": reply}, ensure_ascii=False)},
                     ]})
-                    if verdict.get("finish_reason") != "stop": return False
-                    label = (verdict["message"]["content"] or "").strip().upper()
-                    if label == "OK": break
-                    if label != "BAD": return False
+                    if verdict.get("finish_reason") != "stop":
+                        log.info("barman: passive verdict incomplete")
+                        return False
+                    label = (verdict["message"]["content"] or "").strip().rstrip(".!").strip().upper()
+                    if label in {"OK", "ОК"}: break
+                    if label != "BAD":
+                        log.info("barman: passive verdict unrecognized")
+                        return False
+                    log.info("barman: passive draft rejected on attempt %s", attempt + 1)
+                else:
+                    log.info("barman: passive draft empty or truncated on attempt %s", attempt + 1)
                 reply = None
                 if attempt == 0:
                     body = {**body, "messages": [{**msgs[0], "content": msgs[0]["content"] + "\n" + REWRITE}, *msgs[1:]]}
