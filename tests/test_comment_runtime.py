@@ -224,4 +224,13 @@ def test_level_controls_idle_pool_and_contextual_reviewer(runtime, level):
     prompt = r.requests[0]['json']['messages'][0]['content']
     assert LEVEL_TONE[level] in prompt
     assert ('Учебный пример' in prompt) == (level == 3)
+    assert ('Подача реплики:' in prompt) == (level == 3)
     assert json.loads(r.requests[1]['json']['messages'][1]['content'])['tone'] == LEVEL_TONE[level]
+
+
+def test_music_profiles_cover_all_artists_and_inputs():
+    from barman.battle_delivery import CUES, MOVES, _weights, cues, delivery_hint
+    assert {'self', 'counter', 'number', 'question'} <= cues('Я сыграл 3 раза, но зачем?')
+    assert set(_weights()) == {'all', *CUES, 'number'}
+    assert all(set(scores) == set(MOVES) for scores in _weights().values())
+    assert len({delivery_hint(t) for t in ['?', 'Я', 'Дай', 'Никогда', 'Всегда', '3', 'как', '!!!']}) >= 2

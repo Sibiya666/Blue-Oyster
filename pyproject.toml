@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 packages = ["barman"]
 
 [tool.setuptools.package-data]
-barman = ["battle_examples.jsonl"]
+barman = ["battle_examples.jsonl", "battle_delivery.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

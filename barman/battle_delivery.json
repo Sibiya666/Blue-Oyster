@@ -1,0 +1,82 @@
+{
+  "weights": {
+    "all": {
+      "answer": 0.2044,
+      "pivot": 0.13422,
+      "image": 0.22025,
+      "echo": 0.25042,
+      "cut": 0.19071
+    },
+    "self": {
+      "answer": -0.01896,
+      "pivot": 0.09024,
+      "image": 0.01823,
+      "echo": -0.04584,
+      "cut": 0.03437
+    },
+    "address": {
+      "answer": 0.33813,
+      "pivot": -0.12958,
+      "image": -0.16868,
+      "echo": -0.2135,
+      "cut": 0.04985
+    },
+    "neg": {
+      "answer": -0.05403,
+      "pivot": 0.09588,
+      "image": -0.03988,
+      "echo": -0.03697,
+      "cut": 0.08891
+    },
+    "absolute": {
+      "answer": 0.03015,
+      "pivot": 0.16943,
+      "image": -0.17274,
+      "echo": -0.04647,
+      "cut": 0.05741
+    },
+    "compare": {
+      "answer": -0.10877,
+      "pivot": 0.09875,
+      "image": 0.44333,
+      "echo": -0.40358,
+      "cut": -0.13923
+    },
+    "command": {
+      "answer": -0.02587,
+      "pivot": -0.04069,
+      "image": -0.22785,
+      "echo": 0.09519,
+      "cut": 0.09149
+    },
+    "counter": {
+      "answer": -0.05744,
+      "pivot": 0.10424,
+      "image": 0.05977,
+      "echo": -0.16429,
+      "cut": 0.13927
+    },
+    "question": {
+      "answer": 1.26433,
+      "pivot": -1.06918,
+      "image": -0.99557,
+      "echo": -1.04292,
+      "cut": -0.98874
+    },
+    "number": {
+      "answer": -0.22086,
+      "pivot": 0.00889,
+      "image": -0.01915,
+      "echo": 0.15093,
+      "cut": 0.09769
+    }
+  },
+  "training_titles": {
+    "Limp Bizkit": 128,
+    "Oxxxymiron": 192,
+    "Anacondaz": 165,
+    "Грязный Рамирес": 168,
+    "Слава КПСС": 788,
+    "Onyx": 83
+  }
+}
