@@ -132,18 +132,25 @@ def search_excerpts(data: dict, env: dict) -> list[dict]:
     return sources
 
 
-def build_assessment_request(text: str, model: str, sources: list, *, history=None, candidate="") -> dict:
-    body = build_request("", text, model, history=history)
+def build_assessment_request(text: str, model: str, sources: list, *, history=None, candidate="", conversation_context=None) -> dict:
+    body = build_request("", text, model, history=history, conversation_context=conversation_context)
     body.pop("tools")
     body["messages"][0]["content"] = ASSESSMENT_RULES + f"\nСегодня {datetime.now(ZoneInfo('Europe/Moscow')).date()}."
+    if conversation_context:
+        from .common_context import CONTEXT_RULES
+        body["messages"][0]["content"] += '\n'+CONTEXT_RULES
     body["messages"].append({"role": "user", "content": json.dumps(
         {"search_results": sources, "candidate_answer": candidate}, ensure_ascii=False)})
     return body
 
 
-def build_request(soul: str, text: str, model: str, *, history=None) -> dict:
+def build_request(soul: str, text: str, model: str, *, history=None, conversation_context=None) -> dict:
     today = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
     messages = [{"role": "system", "content": soul + "\n\n" + RULES + f"\nСегодня {today} (Москва)."}]
+    if conversation_context:
+        from .common_context import CONTEXT_RULES
+        messages[0]['content'] += '\n'+CONTEXT_RULES
+        messages.append({'role':'user','content':conversation_context[:12000]})
     for message in (history or [])[-8:]:
         if isinstance(message, dict) and message.get("role") in ("user", "assistant") and isinstance(message.get("content"), str):
             messages.append({"role": message["role"], "content": message["content"][:2000]})
@@ -271,11 +278,13 @@ def redact(text: str, env: dict) -> str:
 
 
 async def answer_owner(message, text: str, env: dict, home: Path, *, history=None,
-                       link_only=False, before_send=None, link_context=None, soul_text=None) -> str | None:
+                       link_only=False, before_send=None, link_context=None, soul_text=None,
+                       conversation_context=None) -> str | None:
     import aiohttp
     history = [{"role": m["role"], "content": redact(m["content"], env)} for m in (history or [])
                if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     text = redact(text, env)
+    conversation_context = redact(conversation_context, env) if conversation_context else None
     link_message = None
     if link_only and link_context:
         history = []
@@ -301,7 +310,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
                     return await response.json()
 
             for attempt in range(2):
-                body = build_request(soul, text, model, history=history)
+                body = build_request(soul, text, model, history=history, conversation_context=conversation_context)
                 if link_only and link_context:
                     body["messages"][0]["content"] += "\n\n" + LINK_CONTEXT_RULES
                     body["messages"].insert(1, link_message)
@@ -325,7 +334,8 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
                     result.update(prose="С поиском сейчас не вышло. Попробуй позже.", source=None,
                                   status="search_error", reason="assessment_failed")
                     candidate = redact(str(data["choices"][0]["message"].get("content") or ""), env)[:2000]
-                    assessment_body = build_assessment_request(text, model, sources, history=history, candidate=candidate)
+                    assessment_body = build_assessment_request(text, model, sources, history=history, candidate=candidate,
+                                                               conversation_context=conversation_context)
                     if link_only and link_context:
                         assessment_body["messages"][0]["content"] += "\n\n" + LINK_CONTEXT_RULES
                         assessment_body["messages"].insert(1, link_message)
@@ -359,6 +369,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
              "assessment_generation_id": result["assessment_generation_id"],
              "attempts": attempts,
              "history_messages": len(history), "web_search_requests": result["web_search_requests"],
+             "context_chars": len(conversation_context or ''),
              "status": result["status"], "reason": result["reason"], "evidence_chars": result["evidence_chars"], "chars": len(reply),
              "prose_chars": len(result["prose"]), "sentences": len([p for p in re.split(
                  r"(?<=[!?])(?=[^!?])|(?<=\.)(?=\s|[А-ЯЁA-Z])|\n+", result["prose"]) if p.strip()])}
@@ -367,10 +378,10 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         audit["source"] = f"{url.scheme}://{url.netloc}{url.path}"
     if link_only:
         audit.update(prose_chars=0, sentences=0)
-        if not reply or (before_send and not await before_send()):
-            audit.update(delivered=False, skipped=True)
-            log.info("barman: reply_audit %s", redact(json.dumps(audit, ensure_ascii=True), env))
-            return None
+    if (link_only and not reply) or (before_send and not await before_send()):
+        audit.update(delivered=False, skipped=True)
+        log.info("barman: reply_audit %s", redact(json.dumps(audit, ensure_ascii=True), env))
+        return None
     try:
         sent = await message.reply(reply, mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
                                    suppress_embeds=True)
@@ -383,7 +394,8 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
     return result["source"] if link_only else result["prose"]
 
 
-def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None) -> None:
+def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
+    """Register gateway hooks and return the SDK listener for implicit addresses."""
     from .dialogue import DialogueMemory
     from .routed_chat import parse_routes
     routes = parse_routes(env.get('BARMAN_CHAT_ROUTES',''))
@@ -391,10 +403,8 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None) -> N
     pending = 0
     lock = asyncio.Lock()
 
-    async def dispatch(*, event, **kwargs):
+    async def process(message, *, contextual=False):
         nonlocal pending
-        if getattr(getattr(event.source, "platform", None), "value", None) != "discord":
-            return None
         try:
             bot = get_bot()
             scope_id = env.get("BARMAN_SCOPE_CHANNEL") or env.get("BARMAN_ROLES_CHANNEL", "")
@@ -402,33 +412,76 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None) -> N
             guild = getattr(channel, "guild", None)
             policy = ChatPolicy(str(guild.id) if guild else "", env.get("BARMAN_SEARCH_OWNER", "0"),
                                 env.get("DISCORD_ALLOWED_USERS", "0"), env.get("BARMAN_SEARCH_USERS", ""))
-            message = getattr(event, "raw_message", None)
             if not policy.in_server(message):
                 return {"action": "skip", "reason": "barman: outside configured server"}
             if routes is None:
                 return {"action":"skip","reason":"barman: invalid reply routing"}
-            if str(getattr(getattr(message,'author',None),'id','')) in routes:
+            author=getattr(message,'author',None)
+            if str(getattr(author,'id','')) in routes:
                 return {"action":"skip","reason":"barman: dedicated reply destination"}
             self_id = getattr(getattr(bot, "user", None), "id", None)
-            if not self_id or not any(getattr(u, "id", None) == self_id for u in getattr(message, "mentions", [])):
+            mentioned=bool(self_id and any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])))
+            if not self_id or (not contextual and not mentioned):
                 return {"action": "skip", "reason": "barman: no mention"}
             text = (getattr(message, "content", "") or "").replace(f"<@{self_id}>", "").replace(f"<@!{self_id}>", "").strip()
-            if text.lstrip().startswith("/") or not policy.can_search(message):
+            allowed=bool(author and not getattr(author,'bot',True) and not getattr(message,'webhook_id',None)
+                         and str(author.id) in policy.allowed_users.split(','))
+            searchable=policy.can_search(message)
+            if not allowed or not text or text.startswith('/'):
                 return None
+            if not contextual and not searchable:
+                return None  # Preserve ordinary explicitly mentioned Hermes conversations.
             if pending < 3:
                 pending += 1
+                snapshot=getattr(message,'content','')
 
                 async def run():
                     nonlocal pending
                     try:
                         async with lock:
+                            from . import common_context
+                            from .routed_chat import addressed, generate_reply
+                            context=await common_context.collect_context(message,bot,env)
+                            if context.snapshots and not await context.fresh():return
+                            if contextual:
+                                direct=await addressed(message,bot)
+                                if not direct:
+                                    if not context.active:return
+                                    if await common_context.assess_addressing(context,env) is not True:return
+                                if context.snapshots and not await context.fresh():return
+                            if getattr(message,'content','')!=snapshot:return
                             key = (str(message.guild.id), str(getattr(getattr(message, "channel", None), "id", "")),
                                    str(message.author.id))
                             history = memory.history(key)
-                            prose = await answer(message, text) if answer else await answer_owner(
-                                message, text, env, home, history=history)
+                            current=context.text if contextual or context.rows else text
+                            current=current.replace('Бармен','',1).strip() if mentioned and current.startswith('Бармен') else current
+                            options={'history':history}
+                            if context.rows:
+                                options['conversation_context']=context.render()
+                            if context.snapshots:
+                                options['before_send']=context.fresh
+                            if answer:
+                                prose=await answer(message,current)
+                            elif searchable:
+                                prose=await answer_owner(message,current,env,home,**options)
+                            else:
+                                from .link_pilot import anonymize
+                                names=[getattr(member,k,'') for member in [author,*getattr(message.guild,'members',[])]
+                                       for k in ('name','display_name','global_name') if getattr(member,k,'')]
+                                soul=anonymize((home/'SOUL.md').read_text(),env,names=names)
+                                prompt=current
+                                if context.rows:
+                                    # Context has its own user-data boundary; the current request remains last.
+                                    history=[*history[-6:],{'role':'user','content':context.render()}]
+                                    soul+='\n'+common_context.CONTEXT_RULES
+                                prose=await generate_reply(prompt,history,soul,env)
+                                if not isinstance(prose,str) or not prose.strip():return
+                                if context.snapshots and not await context.fresh():return
+                                import discord
+                                await message.reply(clean_answer(redact(prose,env)),mention_author=False,
+                                                    allowed_mentions=discord.AllowedMentions.none(),suppress_embeds=True)
                             if isinstance(prose, str):
-                                memory.remember(key, redact(text, env), redact(prose, env))
+                                memory.remember(key, redact(current, env), redact(prose, env))
                     except Exception:
                         log.warning("barman: isolated reply delivery failed")
                     finally:
@@ -437,7 +490,7 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None) -> N
                 task = asyncio.create_task(run())
                 _tasks.add(task)
                 task.add_done_callback(_tasks.discard)
-            else:
+            elif not contextual:
                 import discord
                 await asyncio.wait_for(message.reply("Очередь заполнена. Попробуй чуть позже.", mention_author=False,
                                                      allowed_mentions=discord.AllowedMentions.none()), timeout=5)
@@ -446,8 +499,18 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None) -> N
             log.warning("barman: inbound policy failed closed")
             return {"action": "skip", "reason": "barman: policy unavailable"}
 
+    async def dispatch(*, event, **kwargs):
+        if getattr(getattr(event.source, "platform", None), "value", None) != "discord":return None
+        return await process(getattr(event,'raw_message',None))
+
+    async def on_message(message):
+        bot=get_bot();self_id=getattr(getattr(bot,'user',None),'id',None)
+        if self_id and any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])):return
+        await process(message,contextual=True)
+
     def shorten(*, response_text, platform="", **kwargs):
         return clean_answer(response_text) if platform == "discord" else None
 
     ctx.register_hook("pre_gateway_dispatch", dispatch)
     ctx.register_hook("transform_llm_output", shorten)
+    return on_message

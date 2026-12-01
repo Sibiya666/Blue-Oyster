@@ -12,6 +12,7 @@
 |---|---|---|
 | Роли по реакциям | `barman/reaction_roles.py`, регистрация в `barman/__init__.py` | `tests/test_reaction_roles.py` |
 | Доступ, ответы и поиск | `barman/chat.py`, `barman/dialogue.py` | `tests/test_chat_policy.py`, `tests/test_dialogue.py`, `tests/test_search_quality.py` |
+| Подхват обращений в общих каналах (сверено 2026-12-01) | `barman/common_context.py` собирает ограниченный SDK-эпизод и оценивает адресата; `barman/chat.py` обрабатывает обычный канал, `barman/routed_chat.py` сохраняет выделенную комнату; listener подключается в `barman/__init__.py` | `tests/test_common_context.py`, `tests/test_chat_policy.py`, `tests/test_routed_chat.py`, `tests/test_search_quality.py` |
 | Выделенная комната ответа, изолированный поиск и продолжение без тега на 180 секунд (сверено 2026-12-01) | `barman/routed_chat.py`, поисковый pipeline и хук в `barman/chat.py`, память `barman/dialogue.py`, регистрация в `barman/__init__.py` | `tests/test_routed_chat.py`, `tests/test_search_quality.py` |
 | Голосовой собеседник (сверено 2026-11-29, по умолчанию выключен) | `barman/voice.py`, `barman/voice_api.py`, `barman/voice_runtime.py`, `docs/VOICE.md`, `deploy/Dockerfile.voice` | `tests/test_voice.py`, `tests/test_voice_api.py`, `tests/test_voice_runtime.py` |
 | Серверная регистрация голоса (сверено 2026-11-29) | `barman/voice_registration.py`, `docs/VOICE_COMMANDS.md`, регистрация в `barman/__init__.py` | `tests/test_voice_registration.py` |
