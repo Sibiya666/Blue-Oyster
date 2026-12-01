@@ -129,10 +129,8 @@ def test_generated_opening_uses_only_recent_roasts_not_target_message(runtime):
     token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
     asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
                                 opening_history=('Предыдущая колкость.',)))
-    payload = r.requests[0]['json']
-    assert 'PRIVATE_TARGET_MESSAGE_MUST_NOT_GO_TO_OPENING' not in json.dumps(payload)
-    assert json.loads(payload['messages'][1]['content']) == {'recent_openings': ['Предыдущая колкость.']}
-    assert r.sent
+    from barman.passive import IDLE_LINES
+    assert not r.requests and r.sent[0] in IDLE_LINES
 
 
 def test_opening_can_be_generated_without_publishing_until_timer(runtime):
@@ -141,7 +139,9 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
     token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
     result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                         passive=token, opening_history=(), draft_only=True))
-    assert result == 'Одна фраза. Вторая.' and not r.sent
+    from barman.passive import IDLE_LINES, idle_line
+    assert result in IDLE_LINES and not r.sent and not r.requests
+    assert idle_line(IDLE_LINES[1:]) == IDLE_LINES[0]
 
 @pytest.mark.parametrize('verdicts,expected', [
     (['BAD', 'OK'], ['Подписка на поражения продлена.']),
@@ -182,8 +182,8 @@ def test_passive_accepts_unambiguous_verdict(runtime, verdict):
     r.verdicts = [verdict]
     token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
     reply = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
-                                        passive=token, opening_history=(), draft_only=True))
-    assert json.loads(r.requests[1]['json']['messages'][1]['content']) == {'text': 'Одна фраза. Вторая.'}
+                                        passive=token, draft_only=True))
+    assert json.loads(r.requests[1]['json']['messages'][1]['content'])['text'] == 'Одна фраза. Вторая.'
     assert reply == 'Одна фраза. Вторая.'
     assert len(r.requests) == 2
 
@@ -205,7 +205,7 @@ def test_battle_examples_reach_only_passive_replies(runtime):
     assert prompt.count('Учебный пример приёма') == 1 and 'ипотеку' in prompt
     r.requests.clear()
     asyncio.run(barman._comment(*args, passive=token, opening_history=()))
-    assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']
+    assert not r.requests
     r.requests.clear()
     r.run()
     assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']
