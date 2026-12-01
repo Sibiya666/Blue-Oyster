@@ -524,12 +524,15 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 if passive is None: break
 
                 import json
-                from .passive import COHERENCE_CHECK, REWRITE, cut_punch
+                from .passive import COHERENCE_CHECK, REWRITE, cut_punch, short_candidate
                 if reply and reply != "Не удалось получить ответ.":
                     if not active(): return False
                     review = {"text": reply, "tone": LEVEL_TONE[passive.level]}
                     from .digest import sanitize
                     review["source"] = sanitize(scrub(message.content), 600)
+                    short = short_candidate(reply)
+                    if short:
+                        review["short"] = short
                     verdict = await complete({**body, "temperature": 0, "messages": [
                         {"role": "system", "content": COHERENCE_CHECK},
                         {"role": "user", "content": json.dumps(review, ensure_ascii=False)},
@@ -543,6 +546,9 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                         reply = shortened
                         break
                     label = decision.rstrip(".!").strip().upper()
+                    if label == "SHORT" and short:
+                        reply = short
+                        break
                     if label in {"OK", "ОК"}: break
                     if label != "BAD":
                         log.info("barman: passive verdict unrecognized")
