@@ -146,7 +146,8 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
 @pytest.mark.parametrize('verdicts,expected', [
     (['BAD', 'OK'], ['Подписка на поражения продлена.']),
     (['BAD', 'BAD'], []),
-    (['не уверен'], []),
+    (['не уверен', 'не уверен'], []),
+    (['не уверен', 'OK'], ['Подписка на поражения продлена.']),
 ])
 def test_passive_coherence_retry(runtime, verdicts, expected):
     from barman.passive import Session
@@ -158,7 +159,9 @@ def test_passive_coherence_retry(runtime, verdicts, expected):
     assert r.sent == expected
     assert len(r.requests) == 2 * len(verdicts)
     judge_input = r.requests[1]['json']['messages'][1]['content']
-    assert json.loads(judge_input) == {'text': 'В приставке памяти агрессивный.'}
+    review = json.loads(judge_input)
+    assert review['text'] == 'В приставке памяти агрессивный.'
+    assert 'поддержи шутку' in review['source'] and 'OwnerPrivate' not in review['source']
     if len(verdicts) == 2:
         assert r.requests[2]['json']['messages'][1] == r.requests[0]['json']['messages'][1]
 
@@ -180,5 +183,6 @@ def test_passive_accepts_unambiguous_verdict(runtime, verdict):
     token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
     reply = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                         passive=token, opening_history=(), draft_only=True))
+    assert json.loads(r.requests[1]['json']['messages'][1]['content']) == {'text': 'Одна фраза. Вторая.'}
     assert reply == 'Одна фраза. Вторая.'
     assert len(r.requests) == 2
