@@ -12,7 +12,7 @@ from barman.comments import CommentSettings
 
 @pytest.fixture
 def runtime(tmp_path,monkeypatch):
-    state=NS(sent=[],requests=[],expired=False,expire_during_response=False,finish='stop')
+    state=NS(sent=[],requests=[],answers=[],verdicts=[],expired=False,expire_during_response=False,finish='stop')
     owner=NS(id=1,bot=False,name='OwnerPrivate',display_name='OwnerPrivate',global_name=None)
     author=NS(id=2,bot=False,name='FidelPrivate',display_name='FidelPrivate',global_name=None)
     guild=NS(members=[owner,author])
@@ -31,7 +31,11 @@ def runtime(tmp_path,monkeypatch):
         def raise_for_status(self):pass
         async def json(self):
             if state.expire_during_response:state.expired=True
-            return {'choices':[{'finish_reason':state.finish,'message':{'content':'Одна фраза. Вторая. Лишняя третья.'}}]}
+            from barman.passive import COHERENCE_CHECK
+            judging = state.requests[-1]['json']['messages'][0]['content'] == COHERENCE_CHECK
+            responses = state.verdicts if judging else state.answers
+            content = responses.pop(0) if responses else ('OK' if judging else 'Одна фраза. Вторая. Лишняя третья.')
+            return {'choices':[{'finish_reason':state.finish,'message':{'content':content}}]}
     class Session:
         def __init__(self,*args,**kwargs):pass
         async def __aenter__(self):return self
@@ -95,7 +99,7 @@ def test_passive_uses_current_message_only_and_overrides_friendly_task(runtime):
     r.message.channel.history = no_history
     r.env.pop('BARMAN_COMMENT_USERS')
     asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
-    assert len(r.requests) == 1
+    assert len(r.requests) == 2
     payload = r.requests[0]['json']
     assert 'пассивно-агрессивной' in payload['messages'][0]['content']
     assert 'подколи по-доброму' not in json.dumps(payload, ensure_ascii=False)
@@ -138,3 +142,31 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
     result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                         passive=token, opening_history=(), draft_only=True))
     assert result == 'Одна фраза. Вторая.' and not r.sent
+
+@pytest.mark.parametrize('verdicts,expected', [
+    (['BAD', 'OK'], ['Подписка на поражения продлена.']),
+    (['BAD', 'BAD'], []),
+    (['не уверен'], []),
+])
+def test_passive_coherence_retry(runtime, verdicts, expected):
+    from barman.passive import Session
+    r = runtime
+    r.answers = ['В приставке памяти агрессивный.', 'Подписка на поражения продлена.']
+    r.verdicts = list(verdicts)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+    assert r.sent == expected
+    assert len(r.requests) == 2 * len(verdicts)
+    judge_input = r.requests[1]['json']['messages'][1]['content']
+    assert json.loads(judge_input) == {'text': 'В приставке памяти агрессивный.'}
+    if len(verdicts) == 2:
+        assert r.requests[2]['json']['messages'][1] == r.requests[0]['json']['messages'][1]
+
+
+def test_passive_skip_is_final(runtime):
+    from barman.passive import Session
+    r = runtime
+    r.answers = ['SKIP']
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+    assert len(r.requests) == 1 and not r.sent
