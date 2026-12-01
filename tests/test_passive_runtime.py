@@ -49,6 +49,8 @@ def runtime(monkeypatch, tmp_path):
     async def respond(*args, **kwargs):
         if kwargs.get('opening_history') is None:
             calls.append(kwargs)
+            if kwargs.get('draft_only'):
+                return 'Подхвачено: ' + args[4].content
             return False
         opening_calls.append(kwargs)
         if not kwargs['still_active'](): return False
@@ -370,4 +372,21 @@ def test_timer_never_posts_after_expiry_or_scope_loss(runtime, reason):
         r.advance(1800 if reason == 'expiry' else 60)
         await until(lambda: not r.bot._barman_passive_tasks)
         assert len(r.public) == 1
+    asyncio.run(run())
+
+def test_timer_uses_latest_eligible_line_instead_of_waiting_draft(runtime):
+    r = runtime
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.sleepers)
+        for line in ['Первая реплика сюда', 'да ты жалкая качерышка', '/команда с аргументом']:
+            r.msg.content = line
+            await r.bot.listeners['on_message'](r.msg)
+        r.advance(61)
+        await until(lambda: len(r.public) == 2)
+        assert r.public[-1][0] == 'Fidel, Подхвачено: да ты жалкая качерышка'
+        assert len(r.calls) == 1
+        await r.stop.callback(r.interaction, r.member)
+
     asyncio.run(run())
