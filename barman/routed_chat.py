@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from .chat import ChatPolicy, clean_answer, redact
 from .dialogue import DialogueMemory
 from .identity import SELF_REFERENCE_RULE
+from .common_context import bot_mentioned,strip_bot_mentions
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def parse_routes(raw):
 async def addressed(message,bot):
     self_id=getattr(getattr(bot,'user',None),'id',None)
     if not self_id:return False
-    if any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])):return True
+    if bot_mentioned(message,bot):return True
     ref=getattr(message,'reference',None);channel=getattr(message,'channel',None)
     if ref and getattr(ref,'channel_id',None)==getattr(channel,'id',None):
         mid=getattr(ref,'message_id',None)
@@ -114,7 +115,7 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
         if not target or getattr(getattr(target,'guild',None),'id',None)!=guild.id:return
         try:
             snapshot=message.content
-            text=(snapshot or '').replace(f'<@{bot.user.id}>','').replace(f'<@!{bot.user.id}>','').strip()
+            text=strip_bot_mentions(message,bot)
             if not text or text.startswith('/') or pending>=3:return
             direct=await addressed(message,bot)
             key=(str(guild.id),str(target.id),str(author.id))

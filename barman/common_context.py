@@ -31,6 +31,27 @@ def _id(obj):
     return value if type(value) is int and value>0 else None
 
 
+def bot_role_ids(message,bot):
+    """Only SDK roles managed for this bot in this guild count as its address."""
+    self_id=_id(getattr(bot,'user',None));gid=_id(getattr(message,'guild',None))
+    if not self_id or not gid:return set()
+    return {_id(role) for role in (getattr(message,'role_mentions',()) or ())
+            if _id(role) and _id(getattr(role,'guild',None))==gid and getattr(role,'managed',False) is True
+            and getattr(getattr(role,'tags',None),'bot_id',None)==self_id}
+
+
+def bot_mentioned(message,bot):
+    self_id=_id(getattr(bot,'user',None))
+    return bool(self_id and (any(_id(u)==self_id for u in getattr(message,'mentions',())) or bot_role_ids(message,bot)))
+
+
+def strip_bot_mentions(message,bot):
+    text=getattr(message,'content','') or '';self_id=_id(getattr(bot,'user',None))
+    if self_id:text=text.replace(f'<@{self_id}>','').replace(f'<@!{self_id}>','')
+    for role_id in bot_role_ids(message,bot):text=text.replace(f'<@&{role_id}>','')
+    return text.strip()
+
+
 @dataclass
 class ChannelContext:
     text: str=''
@@ -82,6 +103,7 @@ async def collect_context(message,bot,env):
             not isinstance(created,datetime) or not created.tzinfo):continue
         if 0<=(now-created).total_seconds()<=300:selected.append(prior)
     selected=sorted({m.id:m for m in selected}.values(),key=lambda m:m.id)
+    own_roles=set().union(*(bot_role_ids(m,bot) for m in [*selected,message]))
     labels={bot_id:'Бармен',message.author.id:'Собеседник'}
     for prior in selected:
         if prior.author.id not in labels:labels[prior.author.id]=f'Участник {len(labels)-1}'
@@ -100,6 +122,7 @@ async def collect_context(message,bot,env):
             if name:replacements.setdefault(name.casefold(),set()).add(label);names.append(name)
     def scrub(text):
         value=text or ''
+        for role_id in own_roles:value=value.replace(f'<@&{role_id}>','Бармен')
         for uid,label in labels.items():
             value=value.replace(f'<@{uid}>',label).replace(f'<@!{uid}>',label)
         for name,targets in sorted(replacements.items(),key=lambda item:len(item[0]),reverse=True):
@@ -116,7 +139,7 @@ async def collect_context(message,bot,env):
     by_id={m.id:m for m in selected}
     for prior in selected:
         parent=by_id.get(getattr(getattr(prior,'reference',None),'message_id',None))
-        direct=any(_id(u)==bot_id for u in getattr(prior,'mentions',())) or bool(parent and parent.author.id==bot_id)
+        direct=bot_mentioned(prior,bot) or bool(parent and parent.author.id==bot_id)
         result.rows.append({'message':tokens[prior.id],'speaker':labels[prior.author.id],
                             'text':scrub(prior.content)[:500],'reply_to':tokens.get(getattr(parent,'id',None)),
                             'addressed_bot':direct,'private_destination':str(prior.author.id) in routes})
