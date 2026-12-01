@@ -431,14 +431,9 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 or str(message.author.id) not in settings.users or str(message.channel.id) not in settings.channels
                 or message.author.bot or getattr(message, "webhook_id", None)):
             return False
-        if opening_history is not None:
-            from .passive import idle_line
-            if passive is None: return False
-            line = idle_line(opening_history, passive.level)
-            if not line or not still_active() or not settings.active_at(datetime.now(timezone.utc)): return False
-            if draft_only: return line
-            await message.reply(line, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-            return True
+        autonomous = opening_history is not None
+        if autonomous and passive is None:
+            return False
         soul = (home / "SOUL.md").read_text(encoding="utf-8")
         recent = []
         if passive is None:
@@ -475,16 +470,24 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         task = None
         if passive is not None:
             from .passive import LEVEL_TONE, REPLY_TASK, STYLE
-            task = REPLY_TASK
+            task = ("Придумай один новый самостоятельный баттловый панч. Собеседник молчит. "
+                    "Выбери конкретный образ, не выдумывай поступков собеседника." if autonomous else REPLY_TASK)
         msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
+            from .yennifer_skill import recent, repeated, skill
+            seen = recent(home) + list(opening_history or ())
+            msgs[0]["content"] += "\n" + skill(home)
             if passive.level == 3:
                 msgs[0]["content"] += "\n" + STYLE
                 from .battle_delivery import delivery_hint
                 from .battle_examples import style_example
-                target = scrub(message.content)[:600]
-                msgs[0]["content"] += "\n" + delivery_hint(target)
+                target = "" if autonomous else scrub(message.content)[:600]
+                if autonomous:
+                    from .battle_delivery import MOVES, choose_idle_move
+                    msgs[0]["content"] += "\n" + MOVES[choose_idle_move(MOVES)]
+                else:
+                    msgs[0]["content"] += "\n" + delivery_hint(target)
                 example = style_example(target)
                 if example:
                     msgs[0]["content"] += "\n" + example
@@ -525,11 +528,12 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
 
                 import json
                 from .passive import COHERENCE_CHECK, REWRITE, cut_punch, short_candidate
-                if reply and reply != "Не удалось получить ответ.":
+                if reply and reply != "Не удалось получить ответ." and not repeated(reply, seen):
                     if not active(): return False
                     review = {"text": reply, "tone": LEVEL_TONE[passive.level]}
                     from .digest import sanitize
-                    review["source"] = sanitize(scrub(message.content), 600)
+                    if not autonomous:
+                        review["source"] = sanitize(scrub(message.content), 600)
                     short = short_candidate(reply)
                     if short:
                         review["short"] = short
@@ -542,14 +546,11 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                         return False
                     decision = (verdict["message"]["content"] or "").strip()
                     shortened = cut_punch(reply, decision)
-                    if shortened:
-                        reply = shortened
-                        break
                     label = decision.rstrip(".!").strip().upper()
-                    if label == "SHORT" and short:
-                        reply = short
+                    approved = shortened or (short if label == "SHORT" else reply if label in {"OK", "ОК"} else None)
+                    if approved and not repeated(approved, seen):
+                        reply = approved
                         break
-                    if label in {"OK", "ОК"}: break
                     if label != "BAD":
                         log.info("barman: passive verdict unrecognized")
                     else:
@@ -563,6 +564,9 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             if draft_only:
                 return reply
             await message.reply(reply, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            if passive is not None:
+                from .yennifer_skill import published
+                published(home, reply)
             log.info("barman: commented on a message in %s", message.channel.id)
             return True
         return False
