@@ -199,3 +199,64 @@ def test_contextual_conversation_does_not_grant_search_to_nonsearch_user(tmp_pat
     assert len(sent)==1 and not r.calls
     assert 'HoN' in generated[0][-1]['content']
     assert sent[0][1]['mention_author'] is False
+
+
+def test_own_managed_bot_role_addresses_the_bot_and_activates_the_episode():
+    from barman.routed_chat import addressed
+    s=scene();s.items.pop(101)
+    role=NS(id=55,guild=s.current.guild,managed=True,tags=NS(bot_id=99))
+    s.root.mentions=[];s.root.role_mentions=[role]
+    s.root.content='<@&55> Что раньше появилось HoN или LoL?'
+    async def run():
+        assert await addressed(s.root,s.bot)
+        context=await collect_context(s.current,s.bot,s.env)
+        assert context.active and context.rows[0]['addressed_bot']
+        assert context.rows[0]['text'].startswith('Бармен ')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('kind',['other_bot','unmanaged','other_guild','no_tags'])
+def test_other_roles_do_not_address_the_bot(kind):
+    from barman.common_context import bot_mentioned
+    s=scene();s.current.mentions=[];s.current.content='<@&55> вопрос'
+    role=NS(id=55,guild=s.current.guild,managed=True,tags=NS(bot_id=99))
+    if kind=='other_bot':role.tags.bot_id=88
+    elif kind=='unmanaged':role.managed=False
+    elif kind=='other_guild':role.guild=NS(id=11)
+    else:role.tags=None
+    s.current.role_mentions=[role]
+    assert not bot_mentioned(s.current,s.bot)
+
+
+def test_managed_role_uses_sdk_listener_once_and_strips_role_id(tmp_path,monkeypatch):
+    s=scene();s.current.content='<@&55> объясни вопрос';s.current.role_mentions=[
+        NS(id=55,guild=s.current.guild,managed=True,tags=NS(bot_id=99))]
+    r=install(tmp_path,monkeypatch,s)
+    async def run():
+        await r.hooks['pre_gateway_dispatch'](event=NS(source=NS(platform=NS(value='discord')),raw_message=s.current))
+        await r.listener(s.current);await r.drain()
+    asyncio.run(run())
+    assert len(r.calls)==1 and not r.assessments
+    assert '<@&55>' not in r.calls[0][0]
+
+
+def test_role_ping_without_text_does_not_start_a_reply(tmp_path,monkeypatch):
+    s=scene();s.current.content='<@&55>';s.current.role_mentions=[
+        NS(id=55,guild=s.current.guild,managed=True,tags=NS(bot_id=99))]
+    r=install(tmp_path,monkeypatch,s)
+    async def run():
+        await r.listener(s.current);await r.drain()
+    asyncio.run(run())
+    assert not s.reads and not r.calls
+
+
+def test_local_aliases_preserve_dative_and_nominative_without_revealing_name():
+    s=scene();s.env['BARMAN_CONTEXT_ALIASES']='{"8":{"Груз":"nom","Грузу":"dat","Груза":"gen"}}'
+    async def run():
+        context=await collect_context(s.current,s.bot,s.env)
+        assert context.text=='а че Участнику 1 не отвечаешь'
+        assert context.rows[0]['speaker']=='Участник 1'
+        s.current.content='Груз, ответь человеку'
+        context=await collect_context(s.current,s.bot,s.env)
+        assert context.text=='Участник 1, ответь человеку'
+    asyncio.run(run())
