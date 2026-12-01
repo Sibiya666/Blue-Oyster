@@ -248,3 +248,15 @@ def test_role_ping_without_text_does_not_start_a_reply(tmp_path,monkeypatch):
         await r.listener(s.current);await r.drain()
     asyncio.run(run())
     assert not s.reads and not r.calls
+
+
+def test_local_aliases_preserve_dative_and_nominative_without_revealing_name():
+    s=scene();s.env['BARMAN_CONTEXT_ALIASES']='{"8":{"Груз":"nom","Грузу":"dat","Груза":"gen"}}'
+    async def run():
+        context=await collect_context(s.current,s.bot,s.env)
+        assert context.text=='а че Участнику 1 не отвечаешь'
+        assert context.rows[0]['speaker']=='Участник 1'
+        s.current.content='Груз, ответь человеку'
+        context=await collect_context(s.current,s.bot,s.env)
+        assert context.text=='Участник 1, ответь человеку'
+    asyncio.run(run())
