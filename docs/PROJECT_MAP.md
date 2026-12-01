@@ -10,6 +10,7 @@
 |---|---|---|
 | Роли по реакциям | `barman/reaction_roles.py`, регистрация в `barman/__init__.py` | `tests/test_reaction_roles.py` |
 | Доступ, ответы и поиск | `barman/chat.py`, `barman/dialogue.py` | `tests/test_chat_policy.py`, `tests/test_dialogue.py`, `tests/test_search_quality.py` |
+| Автоматические изолированные навыки (сверено 2026-12-01) | `barman/skills.py` ограничивает namespace, native операции и выбор; `barman/chat.py` и `barman/routed_chat.py` передают скрытое предложение и сохраняют его после доставки | `tests/test_skills.py`, `tests/test_search_quality.py`, `tests/test_routed_chat.py`, `tests/test_common_context.py`; native/model smoke — `deploy/check_isolated_skills.py` |
 | Подхват обращений в общих каналах (сверено 2026-12-01) | `barman/common_context.py` собирает ограниченный SDK-эпизод, проверяет управляемую роль бота и оценивает адресата; `barman/chat.py` обрабатывает обычный канал, `barman/routed_chat.py` сохраняет выделенную комнату; listener подключается в `barman/__init__.py` | `tests/test_common_context.py`, `tests/test_chat_policy.py`, `tests/test_routed_chat.py`, `tests/test_search_quality.py` |
 | Выделенная комната ответа, изолированный поиск и продолжение без тега на 180 секунд (сверено 2026-12-01) | `barman/routed_chat.py`, поисковый pipeline и хук в `barman/chat.py`, память `barman/dialogue.py`, регистрация в `barman/__init__.py` | `tests/test_routed_chat.py`, `tests/test_search_quality.py` |
 | Голосовой собеседник (сверено 2026-11-29, по умолчанию выключен) | `barman/voice.py`, `barman/voice_api.py`, `barman/voice_runtime.py`, `docs/VOICE.md`, `deploy/Dockerfile.voice` | `tests/test_voice.py`, `tests/test_voice_api.py`, `tests/test_voice_runtime.py` |
@@ -33,6 +34,8 @@
 CI: `.github/workflows/tests.yml`; выкатка: `.github/workflows/deploy-test.yml` и `.github/workflows/deploy.yml`. Порядок test → main и ограничения продакшена сохраняются; наличие команды в карте не разрешает выкатку.
 
 Изолированный сетевой прогон четырёх обезличенных примеров: `python deploy/check_link_pilot.py --profile-home /opt/data --output /tmp/pilot-receipt.json` в контейнере тестового Бармена из отдельной папки кандидата. Команда использует реальный OpenRouter/поиск и синтетические SDK-сообщения, не подключает Discord-клиент, блокирует отправку и не изменяет рабочие профили или срок пилота. `--runtime-env-stdin` допускает временный ключ провайдера через JSON в stdin без записи в профиль; ключ нельзя передавать аргументом команды или выводить в отчёт.
+
+Синтетическая проверка навыков: `python deploy/check_isolated_skills.py --model --profile-home /opt/data` из отдельной папки с проверяемым плагином. Проверяет native create/view/edit, новый процесс, чужие области, пути, запрет препроцессинга, native guard и автоматическое создание/применение/обновление моделью. Использует временный профиль, синтетические SDK-сообщения и перехватывает все отправки; рабочие навыки и Discord не изменяет.
 
 ## Документы и границы чтения
 

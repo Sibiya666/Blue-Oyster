@@ -93,6 +93,7 @@ def test_unmentioned_reminder_uses_shared_question_only_when_addressed(tmp_path,
         assert 'Грузу' not in text
         assert 'HoN' in kwargs['conversation_context']
         assert kwargs['history']==[]
+        assert kwargs['skills_session'].key==('10','20','7')
 
 
 @pytest.mark.parametrize('kind',['unauthorized','routed_user','other_guild','bot','webhook','command'])
@@ -188,7 +189,7 @@ def test_contextual_conversation_does_not_grant_search_to_nonsearch_user(tmp_pat
     from barman import routed_chat
     s=scene();s.env['BARMAN_SEARCH_USERS']='0';r=install(tmp_path,monkeypatch,s)
     generated=[];sent=[]
-    async def generate(text,history,soul,env):generated.append(history);return 'Вижу его вопрос.'
+    async def generate(text,history,soul,env,**kwargs):generated.append(history);return 'Вижу его вопрос.'
     async def reply(text,**kwargs):sent.append((text,kwargs))
     monkeypatch.setattr(routed_chat,'generate_reply',generate)
     monkeypatch.setitem(sys.modules,'discord',NS(AllowedMentions=NS(none=lambda:None)))
