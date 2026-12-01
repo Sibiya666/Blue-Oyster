@@ -186,3 +186,26 @@ def test_passive_accepts_unambiguous_verdict(runtime, verdict):
     assert json.loads(r.requests[1]['json']['messages'][1]['content']) == {'text': 'Одна фраза. Вторая.'}
     assert reply == 'Одна фраза. Вторая.'
     assert len(r.requests) == 2
+
+
+def test_battle_examples_reach_only_passive_replies(runtime):
+    from barman.battle_examples import example_index, style_example
+    from barman.passive import Session
+
+    _, indexed = example_index()
+    assert len(indexed) == 200
+    assert all(row['output'] in style_example(row['input']) for row, _, _ in indexed)
+    assert style_example('!!!') == ''
+    r = runtime
+    r.message.content = 'Билд не открывал, но точно говно'
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=30))
+    args = (r.bot, r.env, r.home, r.discord, r.message)
+    asyncio.run(barman._comment(*args, passive=token))
+    prompt = r.requests[0]['json']['messages'][0]['content']
+    assert prompt.count('Учебный пример приёма') == 1 and 'ипотеку' in prompt
+    r.requests.clear()
+    asyncio.run(barman._comment(*args, passive=token, opening_history=()))
+    assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']
+    r.requests.clear()
+    r.run()
+    assert 'Учебный пример приёма' not in r.requests[0]['json']['messages'][0]['content']

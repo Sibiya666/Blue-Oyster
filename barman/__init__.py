@@ -469,6 +469,11 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
             msgs[0]["content"] += "\n" + STYLE
+            if opening_history is None:
+                from .battle_examples import style_example
+                example = style_example(scrub(message.content)[:600])
+                if example:
+                    msgs[0]["content"] += "\n" + example
         if opening_history is not None:
             import json
             from .passive import OPENING_TASK
