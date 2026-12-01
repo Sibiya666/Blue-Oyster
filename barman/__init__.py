@@ -431,7 +431,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         if opening_history is not None:
             from .passive import idle_line
             if passive is None: return False
-            line = idle_line(opening_history)
+            line = idle_line(opening_history, passive.level)
             if not line or not still_active() or not settings.active_at(datetime.now(timezone.utc)): return False
             if draft_only: return line
             await message.reply(line, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
@@ -471,16 +471,18 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         context = [(label(m.author), scrub(m.content)) for m in reversed(recent)]
         task = None
         if passive is not None:
-            from .passive import REPLY_TASK, STYLE
+            from .passive import LEVEL_TONE, REPLY_TASK, STYLE
             task = REPLY_TASK
         msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
-            msgs[0]["content"] += "\n" + STYLE
-            from .battle_examples import style_example
-            example = style_example(scrub(message.content)[:600])
-            if example:
-                msgs[0]["content"] += "\n" + example
+            if passive.level == 3:
+                msgs[0]["content"] += "\n" + STYLE
+                from .battle_examples import style_example
+                example = style_example(scrub(message.content)[:600])
+                if example:
+                    msgs[0]["content"] += "\n" + example
+            msgs[0]["content"] += "\n" + LEVEL_TONE[passive.level] + " При горе, реальном конфликте или просьбе прекратить — SKIP."
         if owner and owner != '0':
             msgs[0]['content'] += ('\nВ этой дружеской пикировке будь на стороне Владелец: поддерживай его шутку, '
                                    'не упрекай его за намеренно шуточную орфографию. '
@@ -519,7 +521,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 from .passive import COHERENCE_CHECK, REWRITE
                 if reply and reply != "Не удалось получить ответ.":
                     if not active(): return False
-                    review = {"text": reply}
+                    review = {"text": reply, "tone": LEVEL_TONE[passive.level]}
                     from .digest import sanitize
                     review["source"] = sanitize(scrub(message.content), 600)
                     verdict = await complete({**body, "temperature": 0, "messages": [

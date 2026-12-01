@@ -157,7 +157,7 @@ def test_simple_command_names_and_only_member_parameter(runtime):
     import inspect
     r = runtime
     assert r.command.name == 'душни' and r.stop.name == 'недушни'
-    assert list(inspect.signature(r.command.callback).parameters) == ['interaction', 'участник']
+    assert list(inspect.signature(r.command.callback).parameters) == ['interaction', 'участник', 'напор']
     assert list(inspect.signature(r.stop.callback).parameters) == ['interaction', 'участник']
     assert r.stop.guild_only and r.stop.default_permissions == {'manage_roles': True}
 
@@ -387,6 +387,24 @@ def test_timer_uses_latest_eligible_line_instead_of_waiting_draft(runtime):
         await until(lambda: len(r.public) == 2)
         assert r.public[-1][0] == 'Fidel, Подхвачено: да ты жалкая качерышка'
         assert len(r.calls) == 1
+        await r.stop.callback(r.interaction, r.member)
+
+    asyncio.run(run())
+
+
+def test_switch_level_discards_prepared_hard_draft(runtime):
+    r = runtime
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.sleepers)
+        assert len(r.opening_calls) == 2
+        await r.command.callback(r.interaction, r.member, 1)
+        await r.command.callback(r.interaction, r.member)
+        assert r.opening_calls[0]['passive'].level == 1
+        r.advance(61)
+        await until(lambda: len(r.public) == 2)
+        assert 'номер 3.' in r.public[-1][0]
         await r.stop.callback(r.interaction, r.member)
 
     asyncio.run(run())

@@ -38,7 +38,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         scope = bot.get_channel(int(scope_id)) if scope_id.isdecimal() else None
         return bool(guild and scope and getattr(scope, 'guild', None) and scope.guild.id == guild.id)
 
-    async def configure(interaction, участник, минуты):
+    async def configure(interaction, участник, минуты, level=None):
         quiet = discord.AllowedMentions.none()
         async def hidden(text):
             await interaction.response.send_message(text, ephemeral=True, allowed_mentions=quiet)
@@ -51,9 +51,14 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             return
         key = (interaction.guild.id, interaction.channel_id, участник.id)
         existing = mode.sessions.get(key)
+        if level is not None and level not in (1, 2, 3):
+            await hidden("Напор от 1 до 3.")
+            return
         if минуты and key in campaigns and existing and datetime.now(timezone.utc) < existing.until:
             existing.until = datetime.now(timezone.utc) + timedelta(minutes=минуты)
-            await hidden('Режим уже активен, продлён на 30 минут. Следующие колкости придут автоматически.')
+            if level is not None:
+                existing.level = level
+            await hidden(f'Режим уже активен, продлён на 30 минут. Напор {existing.level}/3.')
             return
         if минуты and mode.pending:
             await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
@@ -71,8 +76,10 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                     mode.finish()
         token = (mode.begin_opening(interaction.guild.id, interaction.channel_id, участник.id,
                                     datetime.now(timezone.utc)) if минуты else None)
+        if token is not None and level is not None:
+            token.level = level
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
-                f'Режим включён на {минуты} минут. '
+                f'Режим включён на {минуты} минут. Напор {level or 3}/3. '
                 + ('Готовлю новую колкость. ' if token else '')
                 + 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. Отключить: /недушни.')
         try:
@@ -117,6 +124,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         if not active():
                             break
                         mode.pending = True
+                        draft_level = token.level
                         line = token.pending_line
                         token.pending_line = None
                         message.content = line or ''
@@ -147,7 +155,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await wait_until_due()
                         if not active():
                             break
-                        if line is None and token.pending_line is not None:
+                        if draft_level != token.level or (line is None and token.pending_line is not None):
                             reserved.pop(normalized, None)
                             normalized = None
                             continue
@@ -182,8 +190,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
-    async def enable(interaction, участник):
-        await configure(interaction, участник, 30)
+    async def enable(interaction, участник, напор=None):
+        await configure(interaction, участник, 30, напор)
 
     async def disable(interaction, участник):
         await configure(interaction, участник, 0)
@@ -194,6 +202,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         ('недушни', disable, 'Бармен: прекратить подкалывать участника в этом канале'),
     ):
         callback.__annotations__['участник'] = discord.Member
+        if callback is enable:
+            callback.__annotations__['напор'] = app_commands.Range[int, 1, 3]
         command = app_commands.Command(name=name, description=description, callback=callback)
         command.default_permissions = discord.Permissions(manage_roles=True)
         command.guild_only = True
@@ -210,8 +220,9 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         if token is None:
             return
         original = message.content
+        initial_level = token.level
         def active():
-            return (in_scope(message.guild) and message.content == original
+            return (in_scope(message.guild) and message.content == original and token.level == initial_level
                     and mode.valid(message, token, datetime.now(timezone.utc)))
         async def run():
             try:

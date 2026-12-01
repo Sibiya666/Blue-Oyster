@@ -4,6 +4,8 @@
 
 Инструкция для ИИ-агентов и разработчиков. Прочитай целиком перед правками.
 
+Градации и переключение режима: [напор Йенифер](docs/PASSIVE_LEVELS.md).
+
 ## Что это
 
 **Бармен** — Discord-бот на [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research), профиль Hermes `barmen`, плагин `barman/`.
