@@ -111,17 +111,22 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                 while active():
                     delivered = False
                     candidate = normalized = None
+                    if not first and token.pending_line is not None:
+                        await wait_until_due()
                     async with generation_lock:
                         if not active():
                             break
                         mode.pending = True
+                        line = token.pending_line
+                        token.pending_line = None
+                        message.content = line or ''
                         try:
                             async def generate():
                                 nonlocal candidate, normalized
                                 for attempt in range(2):
                                     history = tuple(mode.openings) + tuple(reserved.values())
                                     text = await respond(bot, env, home, discord, message, passive=token,
-                                                         still_active=active, opening_history=history,
+                                                         still_active=active, opening_history=None if line else history,
                                                          draft_only=True)
                                     if not isinstance(text, str) or not text.strip() or not active():
                                         return
@@ -142,6 +147,10 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await wait_until_due()
                         if not active():
                             break
+                        if line is None and token.pending_line is not None:
+                            reserved.pop(normalized, None)
+                            normalized = None
+                            continue
                         try:
                             await asyncio.wait_for(interaction.channel.send(f'{name}, {candidate}',
                                                                            allowed_mentions=quiet), timeout=5)
