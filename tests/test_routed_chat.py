@@ -168,6 +168,17 @@ def test_search_cannot_publish_after_source_is_deleted(tmp_path):
     async def deleted(mid):raise LookupError('deleted')
     r.message.channel.fetch_message=deleted
     asyncio.run(r.listeners['on_message'](r.message))
+    assert not r.search_calls and not r.sent
+
+
+def test_search_cannot_publish_if_source_disappears_during_generation(tmp_path):
+    r=runtime(tmp_path,search_users='8');reads=[]
+    async def fetch(mid):
+        reads.append(mid)
+        if len(reads)>1:raise LookupError('deleted during generation')
+        return r.message
+    r.message.channel.fetch_message=fetch
+    asyncio.run(r.listeners['on_message'](r.message))
     assert len(r.search_calls)==1 and not r.sent
 
 

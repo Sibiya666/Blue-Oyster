@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from .chat import ChatPolicy, answer_owner, clean_answer, redact
+from .chat import ChatPolicy, clean_answer, redact
 from .dialogue import DialogueMemory
 from .identity import SELF_REFERENCE_RULE
 
@@ -118,8 +118,8 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
             if not text or text.startswith('/') or pending>=3:return
             direct=await addressed(message,bot)
             key=(str(guild.id),str(target.id),str(author.id))
-            if not direct and (message.channel.id!=target.id or
-                               time.monotonic()-last_reply.get(key,float('-inf'))>=180):return
+            shared=message.channel.id!=target.id
+            if not direct and not shared and time.monotonic()-last_reply.get(key,float('-inf'))>=180:return
             pending+=1
             try:
                 async with lock:
@@ -128,11 +128,20 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
                            for key in ('name','display_name','global_name') if getattr(member,key,'')]
                     clean=lambda value:anonymize(value,env,names=names)
                     history=memory.history(key)
-                    if not direct:
+                    context=None
+                    if shared:
+                        from .common_context import collect_context,assess_addressing
+                        context=await collect_context(message,bot,env)
+                        if context.snapshots and not await context.fresh():return
+                        if not direct and (not context.active or await assess_addressing(context,env) is not True):return
+                        if context.rows:text=context.text
+                    elif not direct:
                         if time.monotonic()-last_reply.get(key,float('-inf'))>=180 or not history:return
                         if await (assess or assess_continuation)(clean(text),history,env) is not True:return
+                    if context and not direct and context.snapshots and not await context.fresh():return
                     soul=clean((Path(home)/'SOUL.md').read_text())
                     async def deliver(reply,**kwargs):
+                        if context and context.snapshots and not await context.fresh():raise ValueError('context changed')
                         current=await message.channel.fetch_message(message.id)
                         if current.content!=snapshot:raise ValueError('source changed')
                         import discord
@@ -140,12 +149,18 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
                     policy=ChatPolicy(str(scope_guild.id),env.get('BARMAN_SEARCH_OWNER',''),
                                       ','.join(routes),env.get('BARMAN_SEARCH_USERS',''))
                     if policy.can_search(message):
+                        from .chat import answer_owner
                         # The common search pipeline validates evidence and appends its verified URL.
                         # Its delivery adapter cannot publish in the original channel.
                         proxy=SimpleNamespace(id=message.id,reply=deliver)
-                        reply=await (search or answer_owner)(proxy,clean(text),env,Path(home),
-                                                            history=history,soul_text=soul)
+                        options={'history':history,'soul_text':soul}
+                        if context and context.rows:options['conversation_context']=context.render()
+                        reply=await (search or answer_owner)(proxy,clean(text),env,Path(home),**options)
                     else:
+                        if context and context.rows:
+                            from .common_context import CONTEXT_RULES
+                            history=[*history[-6:],{'role':'user','content':context.render()}]
+                            soul+='\n'+CONTEXT_RULES
                         reply=await (generate or generate_reply)(clean(text),history,soul,env)
                         if not isinstance(reply,str) or not reply.strip():return
                         await deliver(clean_answer(redact(reply,env)))
