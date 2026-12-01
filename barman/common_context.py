@@ -31,6 +31,35 @@ def _id(obj):
     return value if type(value) is int and value>0 else None
 
 
+def bot_role_ids(message,bot):
+    """Only SDK roles managed for this bot in this guild count as its address."""
+    self_id=_id(getattr(bot,'user',None));gid=_id(getattr(message,'guild',None))
+    if not self_id or not gid:return set()
+    return {_id(role) for role in (getattr(message,'role_mentions',()) or ())
+            if _id(role) and _id(getattr(role,'guild',None))==gid and getattr(role,'managed',False) is True
+            and getattr(getattr(role,'tags',None),'bot_id',None)==self_id}
+
+
+def bot_mentioned(message,bot):
+    self_id=_id(getattr(bot,'user',None))
+    return bool(self_id and (any(_id(u)==self_id for u in getattr(message,'mentions',())) or bot_role_ids(message,bot)))
+
+
+def strip_bot_mentions(message,bot):
+    text=getattr(message,'content','') or '';self_id=_id(getattr(bot,'user',None))
+    if self_id:text=text.replace(f'<@{self_id}>','').replace(f'<@!{self_id}>','')
+    for role_id in bot_role_ids(message,bot):text=text.replace(f'<@&{role_id}>','')
+    return text.strip()
+
+
+def alias_label(label,case):
+    """Preserve configured grammar while replacing a private name with its role."""
+    head,separator,number=label.partition(' ')
+    endings={'nom':'','gen':'а','dat':'у','acc':'а','ins':'ом','prep':'е'}
+    if case not in endings:return label
+    return head+endings[case]+separator+number
+
+
 @dataclass
 class ChannelContext:
     text: str=''
@@ -82,6 +111,7 @@ async def collect_context(message,bot,env):
             not isinstance(created,datetime) or not created.tzinfo):continue
         if 0<=(now-created).total_seconds()<=300:selected.append(prior)
     selected=sorted({m.id:m for m in selected}.values(),key=lambda m:m.id)
+    own_roles=set().union(*(bot_role_ids(m,bot) for m in [*selected,message]))
     labels={bot_id:'Бармен',message.author.id:'Собеседник'}
     for prior in selected:
         if prior.author.id not in labels:labels[prior.author.id]=f'Участник {len(labels)-1}'
@@ -93,18 +123,22 @@ async def collect_context(message,bot,env):
     for person in [getattr(bot,'user',None),message.author,*[m.author for m in selected]]:
         if _id(person) not in labels:continue
         label=labels[person.id]
-        entries=[getattr(person,k,'') for k in ('name','display_name','global_name')]
+        entries=[(getattr(person,k,''),label) for k in ('name','display_name','global_name')]
         extra=aliases.get(str(person.id),[])
-        if isinstance(extra,list):entries.extend(x for x in extra if isinstance(x,str) and 1<len(x)<=80)
-        for name in entries:
-            if name:replacements.setdefault(name.casefold(),set()).add(label);names.append(name)
+        if isinstance(extra,list):entries.extend((x,label) for x in extra if isinstance(x,str) and 1<len(x)<=80)
+        elif isinstance(extra,dict):
+            entries.extend((name,alias_label(label,case)) for name,case in extra.items()
+                           if isinstance(name,str) and 1<len(name)<=80 and case in ('nom','gen','dat','acc','ins','prep'))
+        for name,replacement in entries:
+            if name:replacements.setdefault(name.casefold(),{})[person.id]=replacement;names.append(name)
     def scrub(text):
         value=text or ''
+        for role_id in own_roles:value=value.replace(f'<@&{role_id}>','Бармен')
         for uid,label in labels.items():
             value=value.replace(f'<@{uid}>',label).replace(f'<@!{uid}>',label)
         for name,targets in sorted(replacements.items(),key=lambda item:len(item[0]),reverse=True):
             if len(targets)==1:
-                value=re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',next(iter(targets)),value,flags=re.I)
+                value=re.sub(r'(?<!\w)'+re.escape(name)+r'(?!\w)',next(iter(targets.values())),value,flags=re.I)
         return anonymize(value,env,names=[name for name in names if name not in labels.values()])
     result.text=scrub(message.content)[:2000]
     routes={}
@@ -116,7 +150,7 @@ async def collect_context(message,bot,env):
     by_id={m.id:m for m in selected}
     for prior in selected:
         parent=by_id.get(getattr(getattr(prior,'reference',None),'message_id',None))
-        direct=any(_id(u)==bot_id for u in getattr(prior,'mentions',())) or bool(parent and parent.author.id==bot_id)
+        direct=bot_mentioned(prior,bot) or bool(parent and parent.author.id==bot_id)
         result.rows.append({'message':tokens[prior.id],'speaker':labels[prior.author.id],
                             'text':scrub(prior.content)[:500],'reply_to':tokens.get(getattr(parent,'id',None)),
                             'addressed_bot':direct,'private_destination':str(prior.author.id) in routes})
