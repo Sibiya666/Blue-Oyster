@@ -20,7 +20,7 @@
 | Ограниченный эпизод разговора | `barman/conversation.py` | `tests/test_conversation.py` |
 | Пилот ссылок и исследование | `barman/link_pilot.py`, `barman/link_research.py`, `deploy/check_link_pilot.py` | `tests/test_link_pilot.py`, `tests/test_link_research.py`, `tests/test_link_images.py` |
 | Скриншоты и OCR | `barman/screenshots.py`, `deploy/Dockerfile.ocr` | `tests/test_screenshots.py`, `tests/test_screenshots_rapid.py` |
-| Личность и эмодзи | `persona/`, `deploy/render_soul.py` | `tests/test_render_soul.py` |
+| Личность и эмодзи (Йенифер добавлена, сверено 2026-12-01) | `persona/`, новая вариация `persona/SOUL.yennefer.md`, `deploy/render_soul.py` | `tests/test_render_soul.py` |
 | Выкатка и совместимость Hermes | `deploy/update.sh`, `deploy/check_chat_runtime.py`, `deploy/stale_sessions.py` | `tests/test_update_sh.py`, `tests/test_chat_runtime.py`, `tests/test_stale_sessions.py` |
 
 Политика чата проверяется до вызовов моделей и доставки. `dialogue.py` хранит ограниченный контекст; исследовательский pipeline и публичный fetch имеют собственные ограничения. Не переносить их возможности в обычный чат без отдельной задачи и проверок.
