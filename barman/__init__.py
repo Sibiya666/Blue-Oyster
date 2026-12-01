@@ -481,8 +481,11 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         if passive is not None:
             if passive.level == 3:
                 msgs[0]["content"] += "\n" + STYLE
+                from .battle_delivery import delivery_hint
                 from .battle_examples import style_example
-                example = style_example(scrub(message.content)[:600])
+                target = scrub(message.content)[:600]
+                msgs[0]["content"] += "\n" + delivery_hint(target)
+                example = style_example(target)
                 if example:
                     msgs[0]["content"] += "\n" + example
             msgs[0]["content"] += "\n" + LEVEL_TONE[passive.level] + " При горе, реальном конфликте или просьбе прекратить — SKIP."
