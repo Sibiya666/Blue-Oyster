@@ -524,7 +524,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 if passive is None: break
 
                 import json
-                from .passive import COHERENCE_CHECK, REWRITE
+                from .passive import COHERENCE_CHECK, REWRITE, cut_punch
                 if reply and reply != "Не удалось получить ответ.":
                     if not active(): return False
                     review = {"text": reply, "tone": LEVEL_TONE[passive.level]}
@@ -537,7 +537,12 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     if verdict.get("finish_reason") != "stop":
                         log.info("barman: passive verdict incomplete")
                         return False
-                    label = (verdict["message"]["content"] or "").strip().rstrip(".!").strip().upper()
+                    decision = (verdict["message"]["content"] or "").strip()
+                    shortened = cut_punch(reply, decision)
+                    if shortened:
+                        reply = shortened
+                        break
+                    label = decision.rstrip(".!").strip().upper()
                     if label in {"OK", "ОК"}: break
                     if label != "BAD":
                         log.info("barman: passive verdict unrecognized")
