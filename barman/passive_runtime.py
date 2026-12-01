@@ -125,7 +125,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             break
                         mode.pending = True
                         draft_level = token.level
-                        line = token.pending_line
+                        line, source_id = token.pending_line or (None, None)
                         token.pending_line = None
                         message.content = line or ''
                         try:
@@ -160,8 +160,13 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             normalized = None
                             continue
                         try:
-                            await asyncio.wait_for(interaction.channel.send(f'{name}, {candidate}',
-                                                                           allowed_mentions=quiet), timeout=5)
+                            if source_id is None:
+                                delivery = interaction.channel.send(f'{name}, {candidate}', allowed_mentions=quiet)
+                            else:
+                                source = interaction.channel.get_partial_message(source_id)
+                                delivery = interaction.channel.send(candidate, reference=source.to_reference(),
+                                                                    allowed_mentions=quiet)
+                            await asyncio.wait_for(delivery, timeout=5)
                             mode.openings.append(candidate)
                             delivered = True
                         except Exception:

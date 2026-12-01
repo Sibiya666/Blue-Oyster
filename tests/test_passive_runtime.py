@@ -64,10 +64,10 @@ def runtime(monkeypatch, tmp_path):
             return False
     async def send(text, **kwargs): sent.append((text, kwargs))
     async def post(text, **kwargs): public.append((text, kwargs)); post_times.append(clock.now)
-    interaction = NS(channel=NS(id=30, send=post), followup=NS(send=send), guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
+    interaction = NS(channel=NS(id=30, send=post, get_partial_message=lambda mid: NS(to_reference=lambda: mid)), followup=NS(send=send), guild=guild, channel_id=30, user=NS(guild_permissions=NS(manage_roles=True)),
                      response=NS(send_message=send))
     member = NS(id=2, bot=False, guild=guild, display_name='Fidel')
-    msg = NS(author=member, channel=NS(id=30), guild=guild, content='Как же вы все без меня справлялись',
+    msg = NS(id=100, author=member, channel=NS(id=30), guild=guild, content='Как же вы все без меня справлялись',
              webhook_id=None, mentions=[], reference=None)
     env = {'BARMAN_SCOPE_CHANNEL': '50'}
     commands = install_passive(bot, env, tmp_path, discord, respond, interval=lambda:60, sleep=pause)
@@ -374,18 +374,20 @@ def test_timer_never_posts_after_expiry_or_scope_loss(runtime, reason):
         assert len(r.public) == 1
     asyncio.run(run())
 
-def test_timer_uses_latest_eligible_line_instead_of_waiting_draft(runtime):
+@pytest.mark.parametrize('latest', ['Че че', 'хуйню не неси, консервная банка'])
+def test_timer_uses_latest_eligible_line_instead_of_waiting_draft(runtime, latest):
     r = runtime
 
     async def run():
         await r.command.callback(r.interaction, r.member)
         await until(lambda: r.sleepers)
-        for line in ['Первая реплика сюда', 'да ты жалкая качерышка', '/команда с аргументом']:
+        for mid, line in enumerate(['Первая реплика сюда', latest, '/команда с аргументом'], 100):
+            r.msg.id = mid
             r.msg.content = line
             await r.bot.listeners['on_message'](r.msg)
         r.advance(61)
         await until(lambda: len(r.public) == 2)
-        assert r.public[-1][0] == 'Fidel, Подхвачено: да ты жалкая качерышка'
+        assert r.public[-1] == (f'Подхвачено: {latest}', {'reference': 101, 'allowed_mentions': 'none'})
         assert len(r.calls) == 1
         await r.stop.callback(r.interaction, r.member)
 

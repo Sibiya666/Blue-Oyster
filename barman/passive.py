@@ -13,7 +13,7 @@ class Session:
     until: datetime
     last: datetime | None = None
     next_at: datetime | None = None
-    pending_line: str | None = None
+    pending_line: tuple[str, int] | None = None
     level: int = 3
 
 
@@ -45,7 +45,7 @@ class PassiveMode:
         session = self.sessions.get((guild, channel, user))
         if self.pending or session is None:
             return None
-        session.last = self.last = now
+        self.last = now
         self.pending = True
         return session
 
@@ -61,12 +61,12 @@ class PassiveMode:
         session = self.sessions.get(self.key(message))
         text = (message.content or '').strip()
         if (session is None or message.guild is None or message.author.bot
-                or getattr(message, 'webhook_id', None) or addressed or len(text) < 12
+                or getattr(message, 'webhook_id', None) or addressed or not any(c.isalnum() for c in text)
                 or text.startswith(('/', '!')) or re.search(r'https?://', text, re.I)):
             return None
         if (self.pending or (session.last is not None and now - session.last < timedelta(minutes=5))
                 or (self.last is not None and now - self.last < timedelta(seconds=30))):
-            session.pending_line = text[:600]
+            session.pending_line = (text[:600], message.id)
             return None
         session.pending_line = None
         self.pending = True

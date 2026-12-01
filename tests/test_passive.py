@@ -7,7 +7,7 @@ NOW = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
 
 def message(uid=2, channel=30, guild=10, **kwargs):
-    return NS(author=NS(id=uid, bot=False), channel=NS(id=channel), guild=NS(id=guild),
+    return NS(id=100, author=NS(id=uid, bot=False), channel=NS(id=channel), guild=NS(id=guild),
               content='Я опять всё объясню за вас', webhook_id=None, mentions=[], reference=None, **kwargs)
 
 
@@ -48,7 +48,7 @@ def test_renewal_cannot_resurrect_old_request_and_preserves_cooldown():
 def test_rejects_commands_links_short_bots_webhooks_and_bot_addresses():
     mode = PassiveMode()
     mode.set(10, 30, 2, 30, NOW)
-    for text in ('/help секретная команда', 'https://example.org', 'да'):
+    for text in ('/help секретная команда', 'https://example.org', '!!!'):
         msg = message(); msg.content = text
         assert not mode.begin(msg, NOW)
     msg = message(); msg.author.bot = True
@@ -82,7 +82,7 @@ def test_invalid_duration_and_expired_entries_are_removed():
     assert len(mode.sessions) == 1
 
 
-def test_opening_is_immediate_and_starts_existing_cooldowns():
+def test_opening_leaves_first_reply_available_after_global_cooldown():
     mode = PassiveMode()
     mode.set(10, 30, 2, 30, NOW)
     token = mode.begin_opening(10, 30, 2, NOW)
@@ -90,7 +90,7 @@ def test_opening_is_immediate_and_starts_existing_cooldowns():
     assert not mode.begin(message(), NOW)
     assert not mode.begin_opening(10, 30, 2, NOW)
     mode.finish()
-    assert mode.begin(message(), NOW + timedelta(minutes=5))
+    assert mode.begin(message(), NOW + timedelta(seconds=30))
 
 
 def test_repeated_enable_cannot_spam_opening_and_stop_cancels_it():
