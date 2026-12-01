@@ -513,9 +513,13 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 from .passive import COHERENCE_CHECK, REWRITE
                 if reply and reply != "Не удалось получить ответ.":
                     if not active(): return False
+                    review = {"text": reply}
+                    if opening_history is None:
+                        from .digest import sanitize
+                        review["source"] = sanitize(scrub(message.content), 600)
                     verdict = await complete({**body, "temperature": 0, "messages": [
                         {"role": "system", "content": COHERENCE_CHECK},
-                        {"role": "user", "content": json.dumps({"text": reply}, ensure_ascii=False)},
+                        {"role": "user", "content": json.dumps(review, ensure_ascii=False)},
                     ]})
                     if verdict.get("finish_reason") != "stop":
                         log.info("barman: passive verdict incomplete")
@@ -524,8 +528,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     if label in {"OK", "ОК"}: break
                     if label != "BAD":
                         log.info("barman: passive verdict unrecognized")
-                        return False
-                    log.info("barman: passive draft rejected on attempt %s", attempt + 1)
+                    else:
+                        log.info("barman: passive draft rejected on attempt %s", attempt + 1)
                 else:
                     log.info("barman: passive draft empty or truncated on attempt %s", attempt + 1)
                 reply = None
