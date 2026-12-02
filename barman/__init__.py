@@ -477,11 +477,15 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
             from .yennifer_skill import recent, repeated, skill
-            seen = recent(home) + list(opening_history or ())
+            published_lines = recent(home)
+            seen = published_lines + list(opening_history or ())
             msgs[0]["content"] += f"\nПриложение включило /душни. Напор {passive.level}/3.\n" + skill(home)
             if passive.level == 3:
                 from .passive import STYLE
+                from .yennifer_skill import swear_words, vocabulary_hint
+                recent_swears = swear_words(" ".join(published_lines[-3:]))
                 msgs[0]["content"] += "\n" + STYLE
+                msgs[0]["content"] += "\n" + vocabulary_hint(recent_swears)
                 from .battle_delivery import delivery_hint
                 from .battle_examples import style_example
                 target = "" if autonomous else scrub(message.content)[:600]
@@ -531,6 +535,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                 import json
                 from .passive import COHERENCE_CHECK, REWRITE, cut_punch, short_candidate
                 if autonomous and reply and SILENCE_TOPIC.search(reply):
+                    reply = None
+                if passive.level == 3 and reply and recent_swears & swear_words(reply):
                     reply = None
                 if reply and reply != "Не удалось получить ответ." and not repeated(reply, seen):
                     if not active(): return False
