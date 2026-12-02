@@ -374,6 +374,7 @@ async def _digest_loop(bot, env: dict, home: Path, discord) -> None:
 async def _post_digest(bot, env: dict, discord, now) -> None:
     import aiohttp
 
+    from .chat import route_text
     from .digest import collect_day, day_window, format_digest, pick_top, summarize
     start, end = day_window(now)
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60),
@@ -390,7 +391,7 @@ async def _post_digest(bot, env: dict, discord, now) -> None:
             async def llm(messages):
                 body = {"model": env.get("BARMAN_DIGEST_MODEL") or "anthropic/claude-haiku-4.5",
                         "messages": messages, "temperature": 0.3, "max_tokens": 2000}
-                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=body,
+                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=route_text(body, env),
                                      headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"}) as r:
                     r.raise_for_status()
                     return (await r.json())["choices"][0]["message"]["content"]
@@ -421,7 +422,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
 
     from .comments import CommentSettings, build_messages, clean_reply, parse_settings
     from .link_pilot import anonymize
-    from .chat import clean_answer
+    from .chat import clean_answer, route_text
     from datetime import datetime, timedelta, timezone
     try:
         if not still_active(): return False
@@ -520,7 +521,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
 
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60), trust_env=False) as http:
             async def complete(payload):
-                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=payload,
+                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=route_text(payload, env),
                                      headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"}, allow_redirects=False) as r:
                     r.raise_for_status()
                     return (await r.json())["choices"][0]

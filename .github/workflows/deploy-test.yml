@@ -54,7 +54,8 @@ jobs:
       BARMAN_SEARCH_USERS: ${{ secrets.TEST_BARMAN_SEARCH_USERS }}
       BARMAN_SOUL: ${{ secrets.TEST_BARMAN_SOUL }}
       BARMAN_EMOJI: ${{ secrets.TEST_BARMAN_EMOJI }}
-      BARMAN_AI_MODEL: ${{ secrets.TEST_BARMAN_AI_MODEL }}
+      BARMAN_AI_MODEL: moonshotai/kimi-k3.1-pro
+      BARMAN_TEXT_FALLBACK: deepseek/deepseek-v4.1-flash-1017
       BARMAN_COMMENT_USERS: ${{ secrets.TEST_BARMAN_COMMENT_USERS }}
       BARMAN_COMMENT_CHANCE: ${{ secrets.TEST_BARMAN_COMMENT_CHANCE }}
       BARMAN_COMMENT_COOLDOWN_MIN: ${{ secrets.TEST_BARMAN_COMMENT_COOLDOWN_MIN }}

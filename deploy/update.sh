@@ -56,7 +56,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 case "$CH" in *[!0-9]*) echo "BARMAN_ROLES_CHANNEL — число (ID канала)"; exit 1 ;; esac
 case "$DCH" in off) ;; *[!0-9]*) echo "BARMAN_DIGEST_CHANNEL — ID канала или off"; exit 1 ;; esac
 case "$DUSER" in *[!A-Za-z0-9_.]*) echo "BARMAN_DIGEST_USER — имя пользователя Discord (буквы, цифры, _ .)"; exit 1 ;; esac
-case "$DMODEL$AIMODEL" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL — id модели OpenRouter"; exit 1 ;; esac
+TEXT_FALLBACK="${BARMAN_TEXT_FALLBACK:-}"
+case "$DMODEL$AIMODEL$TEXT_FALLBACK" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL — id модели OpenRouter"; exit 1 ;; esac
 case "$AIUSERS$AICH$CUSERS" in *[!0-9,]*) echo "BARMAN_AI_USERS / BARMAN_AI_CHANNELS / BARMAN_COMMENT_USERS — ID через запятую"; exit 1 ;; esac
 case "$SEARCHOWNER" in *[!0-9]*) echo "BARMAN_SEARCH_OWNER — один Discord user ID"; exit 1 ;; esac
 case "$SEARCHUSERS" in *[!0-9,]*|,*|*,|*,,*) echo "BARMAN_SEARCH_USERS — Discord user ID через запятую"; exit 1 ;; esac
@@ -110,6 +111,20 @@ ssh -i "$KEY" "root@$IP" "docker exec -i -u 10000 $CT python3 - /opt/data chat-p
   || { echo "Политика чата недоступна — каналы не расширяю"; exit 1; }
 hermes_set display.busy_input_mode queue  # дописал, пока бармен думает — отдельный ответ, без «перенаправил запуск»
 [ -z "$AIMODEL" ] || { hermes_set model.default "$AIMODEL"; echo "Модель разговора: $AIMODEL"; }
+if [ -n "$TEXT_FALLBACK" ]; then
+  # Voice used to inherit the text model. Preserve its effective model on this migration.
+  VOICE_MODEL=$(ssh -i "$KEY" "root@$IP" "sed -n 's/^BARMAN_VOICE_CHAT_MODEL=//p' $DATA/.env | tail -1")
+  if [ -z "$VOICE_MODEL" ]; then
+    VOICE_MODEL=$(ssh -i "$KEY" "root@$IP" "sed -n 's/^BARMAN_COMMENT_MODEL=//p' $DATA/.env | tail -1")
+    case "$VOICE_MODEL" in *[!A-Za-z0-9_.:/-]*) exit 1 ;; esac
+    set_env BARMAN_VOICE_CHAT_MODEL "${VOICE_MODEL:-anthropic/claude-haiku-5.5}"
+  fi
+  set_env BARMAN_TEXT_FALLBACK "$TEXT_FALLBACK"
+  set_env BARMAN_SEARCH_MODEL "$AIMODEL"
+  DMODEL="$AIMODEL"
+  hermes_set model.provider openrouter
+  ssh -i "$KEY" "root@$IP" "docker exec -u 10000 $CT hermes config set --force fallback_providers '[{\"provider\":\"openrouter\",\"model\":\"$TEXT_FALLBACK\"}]' >/dev/null"
+fi
 set_env DISCORD_COMMAND_SYNC_POLICY off
 set_env DISCORD_AUTO_THREAD false
 set_env DISCORD_THREAD_REQUIRE_MENTION true

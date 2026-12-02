@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from .chat import ChatPolicy, clean_answer, redact
+from .chat import ChatPolicy, clean_answer, redact, route_text
 from .dialogue import DialogueMemory
 from .identity import SELF_REFERENCE_RULE
 from .common_context import bot_mentioned,strip_bot_mentions
@@ -35,7 +35,7 @@ async def assess_continuation(text, history, env):
         'response_format': {'type': 'json_object'}, 'temperature': 0, 'max_tokens': 40}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), trust_env=False) as http:
-            async with http.post('https://openrouter.ai/api/v1/chat/completions', json=body,
+            async with http.post('https://openrouter.ai/api/v1/chat/completions', json=route_text(body, env),
                                  headers={'Authorization': 'Bearer '+env['OPENROUTER_API_KEY']},
                                  allow_redirects=False) as response:
                 response.raise_for_status()
@@ -91,7 +91,7 @@ async def generate_reply(text,history,soul,env,*,skills_session=None):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45),trust_env=False) as http:
         async def request(payload):
             if skills_session and not await skills_session.current():raise ValueError('skill turn expired')
-            async with http.post('https://openrouter.ai/api/v1/chat/completions',json=payload,
+            async with http.post('https://openrouter.ai/api/v1/chat/completions',json=route_text(payload, env),
                     headers={'Authorization':'Bearer '+env['OPENROUTER_API_KEY']},allow_redirects=False) as response:
                 response.raise_for_status();return await response.json()
         if skills_session:
