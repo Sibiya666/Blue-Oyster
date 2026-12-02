@@ -46,6 +46,21 @@ async def timer_context(channel, user_id, used_id, *, before=None):
     return list(reversed(lines))
 
 
+def passive_session_for(bot, message, now=None):
+    """Select the sole responder before ordinary chat starts classifying the message."""
+    installed = getattr(bot, '_barman_passive', None)
+    if not installed:
+        return None
+    reference = getattr(message, 'reference', None)
+    resolved = getattr(reference, 'resolved', None)
+    bot_id = bot.user.id
+    mentioned = any(member.id == bot_id for member in getattr(message, 'mentions', ()))
+    reply_to_bot = reference is not None and (
+        resolved is None or getattr(getattr(resolved, 'author', None), 'id', None) == bot_id)
+    return installed[0].eligible_session(message, now or datetime.now(timezone.utc),
+                                         addressed=mentioned or reply_to_bot)
+
+
 def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=None):
     from discord import app_commands
 
@@ -286,12 +301,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
     async def on_message(message):
         if not in_scope(message.guild):
             return
-        ref = getattr(getattr(message, 'reference', None), 'resolved', None)
-        addressed = bot.user in message.mentions or getattr(ref, 'author', None) == bot.user
-        # An unresolved reply could be a reply to the bot; never double-answer it.
-        addressed = addressed or (getattr(message, 'reference', None) is not None and ref is None)
         now = datetime.now(timezone.utc)
-        token = mode.eligible_session(message, now, addressed=addressed)
+        token = passive_session_for(bot, message, now)
         if token is None:
             return
         key = mode.key(message)
@@ -320,7 +331,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await pause(remaining)
                     if not active():
                         return
-                    if mode.begin(message, datetime.now(timezone.utc), addressed=addressed) is not token:
+                    if mode.begin(message, datetime.now(timezone.utc)) is not token:
                         return
                     try:
                         async with typing(message.channel):
