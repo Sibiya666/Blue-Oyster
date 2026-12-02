@@ -434,11 +434,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         autonomous = opening_history is not None
         if autonomous and passive is None:
             return False
-        if passive is not None and passive.level == 3:
-            from .passive import STYLE
-            soul = STYLE
-        else:
-            soul = (home / "SOUL.md").read_text(encoding="utf-8")
+        soul = (home / "SOUL.md").read_text(encoding="utf-8")
         recent = []
         if passive is None:
             async for item in message.channel.history(limit=8, before=message):
@@ -482,8 +478,10 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         if passive is not None:
             from .yennifer_skill import recent, repeated, skill
             seen = recent(home) + list(opening_history or ())
-            msgs[0]["content"] += "\n" + skill(home)
+            msgs[0]["content"] += f"\nПриложение включило /душни. Напор {passive.level}/3.\n" + skill(home)
             if passive.level == 3:
+                from .passive import STYLE
+                msgs[0]["content"] += "\n" + STYLE
                 from .battle_delivery import delivery_hint
                 from .battle_examples import style_example
                 target = "" if autonomous else scrub(message.content)[:600]
