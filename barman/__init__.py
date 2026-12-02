@@ -473,6 +473,10 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             task = timer_task() if autonomous else REPLY_TASK
             if passive.level == 3:
                 task = "Напор 3. Сочини ехидный вопрос с одним матерным словом без звёздочек. " + task
+                if not autonomous:
+                    task = ("Найди в реплике повод для новой шутки. Мысленно назови происходящее как в другой "
+                            "ситуации или представь, к какому нелепому результату ведёт эта логика. "
+                            "Дай только удачную концовку, пропусти пересказ исходной реплики. " + task)
         msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
@@ -517,6 +521,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     return (await r.json())["choices"][0]
 
             for attempt in range(2 if passive is not None else 1):
+                echo = False
                 if not active(): return False
                 choice = await complete(body)
                 if passive is not None and choice.get('finish_reason') not in ('stop', None, 'length'):
@@ -546,6 +551,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                         review["autonomous"] = True
                     else:
                         review["source"] = sanitize(scrub(message.content), 600)
+                        if passive.level == 3:
+                            review["require_turn"] = True
                     short = short_candidate(reply)
                     if short:
                         review["short"] = short
@@ -563,7 +570,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     if approved and not repeated(approved, seen):
                         reply = approved
                         break
-                    if label != "BAD":
+                    echo = label == "ECHO" and review.get("require_turn", False)
+                    if label != "BAD" and not echo:
                         log.info("barman: passive verdict unrecognized")
                     else:
                         log.info("barman: passive draft rejected on attempt %s", attempt + 1)
@@ -571,7 +579,9 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     log.info("barman: passive draft empty or truncated on attempt %s", attempt + 1)
                 reply = None
                 if attempt == 0:
-                    body = {**body, "messages": [{**msgs[0], "content": msgs[0]["content"] + "\n" + REWRITE}, *msgs[1:]]}
+                    feedback = ("Редактор увидел пересказ. Выбери другой угол: какую новую роль, цену или "
+                                "нелепое применение можно дать этой детали? Пришли только панч." if echo else REWRITE)
+                    body = {**body, "messages": [{**msgs[0], "content": msgs[0]["content"] + "\n" + feedback}, *msgs[1:]]}
         if reply and active():
             if draft_only:
                 return reply
