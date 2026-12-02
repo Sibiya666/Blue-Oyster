@@ -273,3 +273,20 @@ def test_owner_skill_and_copied_line_retry(runtime, opening):
                                          opening_history=opening, draft_only=True))
     assert result == "Даже эхо попросило пересдачу."
     assert "Заканчивай на ударном слове" in r.requests[0]["json"]["messages"][0]["content"]
+
+@pytest.mark.parametrize("line", [
+    "Молчание — единственная реплика за вечер.",
+    "Устрица тоже молчит.",
+    "Промолчал. Единственный ответ без черновика.",
+    "Молчать — единственное, что у тебя выходит без пауз.",
+])
+def test_timer_discards_another_joke_about_silence(runtime, line):
+    from barman.passive import Session
+    r = runtime
+    r.answers = [line, "Твой трон опять требует монетку для тележки."]
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                         passive=token, opening_history=(), draft_only=True))
+    assert result == "Твой трон опять требует монетку для тележки."
+    assert "Собеседник молчит" not in r.requests[0]["json"]["messages"][1]["content"]
+    assert json.loads(r.requests[-1]["json"]["messages"][1]["content"])["autonomous"]
