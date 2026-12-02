@@ -124,6 +124,31 @@ def test_explicit_mention_has_context_but_is_not_duplicated_by_listener(tmp_path
     assert 'HoN' in r.calls[0][1]['conversation_context']
 
 
+@pytest.mark.parametrize("tag", ["<@99>", "<@!99>"])
+def test_gateway_stripped_mention_survives_freshness_check(tmp_path, monkeypatch, tag):
+    s = scene()
+    s.current.mentions = [NS(id=99)]
+    s.current.content = "поясни"
+    stored = NS(**vars(s.current))
+    stored.content = f"{tag} поясни"
+    s.items[stored.id] = stored
+    r = install(tmp_path, monkeypatch, s)
+
+    async def run():
+        event = NS(source=NS(platform=NS(value="discord")), raw_message=s.current)
+        await r.hooks["pre_gateway_dispatch"](event=event)
+        await r.drain()
+        assert len(r.calls) == 1
+        fresh = r.calls[0][1]["before_send"]
+        stored.content = f"{tag} другой вопрос"
+        assert not await fresh()
+        stored.content = "поясни"
+        stored.edited_at = datetime.now(timezone.utc)
+        assert not await fresh()
+
+    asyncio.run(run())
+
+
 def test_channel_read_failure_does_not_invent_addressing(tmp_path,monkeypatch):
     s=scene()
     async def broken(**kwargs):
