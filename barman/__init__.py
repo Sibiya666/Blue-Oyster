@@ -469,9 +469,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         context = [(label(m.author), scrub(m.content)) for m in reversed(recent)]
         task = None
         if passive is not None:
-            from .passive import LEVEL_TONE, REPLY_TASK, STYLE
-            task = ("Придумай один новый самостоятельный баттловый панч. Собеседник молчит. "
-                    "Выбери конкретный образ, не выдумывай поступков собеседника." if autonomous else REPLY_TASK)
+            from .passive import LEVEL_TONE, REPLY_TASK, STYLE, SILENCE_TOPIC, timer_task
+            task = timer_task() if autonomous else REPLY_TASK
         msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
@@ -528,11 +527,15 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
 
                 import json
                 from .passive import COHERENCE_CHECK, REWRITE, cut_punch, short_candidate
+                if autonomous and reply and SILENCE_TOPIC.search(reply):
+                    reply = None
                 if reply and reply != "Не удалось получить ответ." and not repeated(reply, seen):
                     if not active(): return False
                     review = {"text": reply, "tone": LEVEL_TONE[passive.level]}
                     from .digest import sanitize
-                    if not autonomous:
+                    if autonomous:
+                        review["autonomous"] = True
+                    else:
                         review["source"] = sanitize(scrub(message.content), 600)
                     short = short_candidate(reply)
                     if short:
