@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import logging
 import random
@@ -12,7 +13,16 @@ from .passive import PassiveMode, REPLY_COOLDOWN
 log = logging.getLogger(__name__)
 
 
-async def timer_context(channel, user_id, used_id):
+@asynccontextmanager
+async def typing(channel):
+    if hasattr(channel, 'typing'):
+        async with channel.typing():
+            yield
+    else:
+        yield
+
+
+async def timer_context(channel, user_id, used_id, *, before=None):
     """Newest eligible remarks in this channel, returned in chronological order."""
     lines = []
     if not hasattr(channel, 'history'):
@@ -21,6 +31,8 @@ async def timer_context(channel, user_id, used_id):
     async for msg in channel.history(limit=10, after=after, oldest_first=False):
         if msg.id <= used_id:
             break
+        if before is not None and msg.id >= before:
+            continue
         if msg.author.id != user_id or msg.author.bot or getattr(msg, 'webhook_id', None):
             continue
         content = (msg.content or '').strip()
@@ -108,7 +120,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             token.level = level
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. Напор {level or 3}/3. '
-                'Проверяю свежие реплики участника каждые 3–7 минут, без пингов. Отключить: /недушни.')
+                'Первый панч готовлю сразу, на сообщение реагирую через 10 секунд. Проверяю свежие реплики участника каждые 3–7 минут, без пингов. Отключить: /недушни.')
         try:
             await hidden(text)
         except BaseException:
@@ -153,34 +165,35 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         mode.pending = True
                         draft_level = token.level
                         draft_revision = skill_revision
-                        line, source_id = token.pending_line or (None, None)
-                        token.pending_line = None
-                        message.content = line or ''
                         try:
                             async def generate():
                                 nonlocal candidate, normalized
                                 message.timer_lines = []
-                                if line is None:
-                                    try:
-                                        message.timer_lines = await timer_context(message.channel, участник.id, token.used_id)
-                                    except discord.HTTPException:
-                                        log.info('barman: timer context unavailable')
-                                    if not message.timer_lines:
-                                        return
-                                for attempt in range(2):
-                                    history = tuple(mode.openings) + tuple(reserved.values())
-                                    text = await respond(bot, env, home, discord, message, passive=token,
-                                                         still_active=active, opening_history=None if line else history,
-                                                         draft_only=True)
-                                    if not isinstance(text, str) or not text.strip() or not active():
-                                        return
-                                    body = sanitize(text, 300 - len(name) - 2)
-                                    norm = ' '.join(body.casefold().split())
-                                    if norm in reserved or any(norm == ' '.join(old.casefold().split()) for old in mode.openings):
-                                        continue
-                                    candidate, normalized = body, norm
-                                    reserved[norm] = body
+                                if not first and key in delayed:
                                     return
+                                try:
+                                    message.timer_lines = await timer_context(
+                                        message.channel, участник.id, token.used_id,
+                                        before=getattr(interaction, "id", None) if first else None)
+                                except discord.HTTPException:
+                                    log.info('barman: timer context unavailable')
+                                if not first and not message.timer_lines:
+                                    return
+                                async with typing(message.channel):
+                                    for attempt in range(2):
+                                        history = tuple(mode.openings) + tuple(reserved.values())
+                                        text = await respond(bot, env, home, discord, message, passive=token,
+                                                             still_active=active, opening_history=history,
+                                                             draft_only=True)
+                                        if not isinstance(text, str) or not text.strip() or not active():
+                                            return
+                                        body = sanitize(text, 300 - len(name) - 2)
+                                        norm = ' '.join(body.casefold().split())
+                                        if norm in reserved or any(norm == ' '.join(old.casefold().split()) for old in mode.openings):
+                                            continue
+                                        candidate, normalized = body, norm
+                                        reserved[norm] = body
+                                        return
                             await asyncio.wait_for(generate(), timeout=15)
                         except Exception:
                             log.warning('barman: periodic banter generation failed')
@@ -192,7 +205,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         from .yennifer_skill import recent, repeated, swear_words
                         published_lines = recent(home)
                         if (draft_level != token.level or draft_revision != skill_revision
-                                or (line is None and token.pending_line is not None)
+                                or (not first and key in delayed)
                                 or (message.timer_lines and message.timer_lines[-1][0] <= token.used_id)
                                 or repeated(candidate, published_lines)
                                 or (draft_level == 3 and swear_words(candidate) & swear_words(" ".join(published_lines[-3:])))):
@@ -200,22 +213,17 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             normalized = None
                             continue
                         try:
-                            if source_id is None:
-                                delivery = interaction.channel.send(f'{name}, {candidate}', allowed_mentions=quiet)
-                            else:
-                                source = interaction.channel.get_partial_message(source_id)
-                                delivery = interaction.channel.send(candidate, reference=source.to_reference(),
-                                                                    allowed_mentions=quiet)
+                            delivery = interaction.channel.send(f'{name}, {candidate}', allowed_mentions=quiet)
                             await asyncio.wait_for(delivery, timeout=5)
-                            if source_id or message.timer_lines:
-                                token.used_id = max(token.used_id, source_id or message.timer_lines[-1][0])
+                            if message.timer_lines:
+                                token.used_id = max(token.used_id, message.timer_lines[-1][0])
                             mode.openings.append(candidate)
                             delivered = True
                             from .yennifer_skill import published
                             published(home, candidate)
                         except Exception:
                             log.warning('barman: periodic banter delivery failed')
-                    if not delivered and first and active() and (line or getattr(message, "timer_lines", ())):
+                    if not delivered and first and active():
                         try:
                             await interaction.followup.send('Не удалось подготовить колкость. Попробую снова автоматически.',
                                                             ephemeral=True, allowed_mentions=quiet)
@@ -282,60 +290,55 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         addressed = bot.user in message.mentions or getattr(ref, 'author', None) == bot.user
         # An unresolved reply could be a reply to the bot; never double-answer it.
         addressed = addressed or (getattr(message, 'reference', None) is not None and ref is None)
-        token = mode.begin(message, datetime.now(timezone.utc), addressed=addressed)
+        now = datetime.now(timezone.utc)
+        token = mode.eligible_session(message, now, addressed=addressed)
         if token is None:
-            key = mode.key(message)
-            session = mode.sessions.get(key)
-            queued = ((message.content or '').strip()[:600], message.id)
-            if not session or session.pending_line != queued or addressed:
-                return
-            previous = delayed.pop(key, None)
-            if previous:
-                previous.cancel()
-            async def retry():
-                try:
-                    while mode.valid(message, session, datetime.now(timezone.utc)) and session.pending_line == queued:
-                        remaining = (mode.last + REPLY_COOLDOWN - datetime.now(timezone.utc)).total_seconds() if mode.last else 0
-                        if remaining > 0:
-                            await pause(remaining)
-                            continue
-                        async with generation_lock:
-                            pass
-                        if not mode.pending and session.pending_line == queued:
-                            if delayed.get(key) is asyncio.current_task():
-                                delayed.pop(key)
-                            await on_message(message)
-                            return
-                        await pause(0.1)
-                finally:
-                    if delayed.get(key) is asyncio.current_task():
-                        delayed.pop(key)
-            retry_task = asyncio.create_task(retry())
-            delayed[key] = retry_task
-            tasks.add(retry_task)
-            retry_task.add_done_callback(tasks.discard)
             return
+        key = mode.key(message)
+        due = now + timedelta(seconds=10)
+        previous = delayed.get(key)
+        if previous:
+            previous.cancel()
         original = message.content
         initial_level = token.level
         initial_revision = skill_revision
+
         def active():
-            return (initial_revision == skill_revision and in_scope(message.guild) and message.content == original and token.level == initial_level
+            return (initial_revision == skill_revision and in_scope(message.guild)
+                    and message.content == original and token.level == initial_level
                     and mode.valid(message, token, datetime.now(timezone.utc)))
+
         async def run():
             try:
+                await pause(max(0, (due - datetime.now(timezone.utc)).total_seconds()))
                 async with generation_lock:
-                    if active():
-                        mode.pending = True
-                        posted = await asyncio.wait_for(respond(bot, env, home, discord, message,
-                                                                passive=token, still_active=active), timeout=15)
+                    if not active() or message.id <= token.used_id:
+                        return
+                    if mode.last:
+                        remaining = (mode.last + REPLY_COOLDOWN - datetime.now(timezone.utc)).total_seconds()
+                        if remaining > 0:
+                            await pause(remaining)
+                    if not active():
+                        return
+                    if mode.begin(message, datetime.now(timezone.utc), addressed=addressed) is not token:
+                        return
+                    try:
+                        async with typing(message.channel):
+                            posted = await asyncio.wait_for(respond(bot, env, home, discord, message,
+                                                                    passive=token, still_active=active), timeout=15)
                         if posted and active():
                             token.used_id = max(token.used_id, message.id)
                             schedule(token)
+                    finally:
+                        mode.finish()
             except Exception:
                 log.warning('barman: passive reply failed')
             finally:
-                mode.finish()
+                if delayed.get(key) is asyncio.current_task():
+                    delayed.pop(key)
+
         task = asyncio.create_task(run())
+        delayed[key] = task
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
