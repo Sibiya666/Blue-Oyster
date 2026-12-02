@@ -488,3 +488,38 @@ def test_typing_starts_at_activation_and_ten_seconds_after_target(runtime):
         assert len(starts) == 2
 
     asyncio.run(run())
+
+
+def test_one_listener_owns_a_banter_followup(runtime, monkeypatch):
+    from barman.chat import install_chat_hooks
+    from barman.routed_chat import install_routed_chat
+
+    r = runtime
+    chat_checks = []
+
+    async def collect(*args):
+        chat_checks.append('context')
+        return NS(active=False, snapshots=(), rows=())
+
+    monkeypatch.setattr('barman.common_context.collect_context', collect)
+    ctx = NS(register_hook=lambda *args: None)
+    env = dict(r.env, DISCORD_ALLOWED_USERS='2')
+    context_listener = install_chat_hooks(ctx, env, r.home, lambda: r.bot)
+    passive_listener = r.bot.listeners['on_message']
+    r.bot.get_channel = lambda cid: NS(id=cid, guild=r.msg.guild)
+    install_routed_chat(r.bot, dict(env, BARMAN_CHAT_ROUTES='{"2":"40"}'), r.home)
+    routed_listener = r.bot.listeners['on_message']
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.public)
+        await asyncio.gather(context_listener(r.msg), routed_listener(r.msg), passive_listener(r.msg))
+        await asyncio.sleep(0)
+        r.advance(10)
+        await until(lambda: r.calls)
+        assert len(r.calls) == 1 and not chat_checks
+        await r.stop.callback(r.interaction, r.member)
+        await context_listener(r.msg)
+        await until(lambda: chat_checks)
+
+    asyncio.run(run())

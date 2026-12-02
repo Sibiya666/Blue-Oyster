@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from .chat import ChatPolicy, clean_answer, redact, route_text
 from .dialogue import DialogueMemory
+from .passive_runtime import passive_session_for
 from .identity import SELF_REFERENCE_RULE
 from .common_context import bot_mentioned,strip_bot_mentions
 
@@ -127,6 +128,7 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
         scope=bot.get_channel(int(scope_id)) if scope_id.isdecimal() else None
         scope_guild=getattr(scope,'guild',None)
         if not scope_guild or guild.id!=scope_guild.id:return
+        if passive_session_for(bot, message):return
         target=bot.get_channel(int(routes[str(author.id)]))
         if not target or getattr(getattr(target,'guild',None),'id',None)!=guild.id:return
         try:

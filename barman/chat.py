@@ -13,6 +13,7 @@ import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from .passive_runtime import passive_session_for
 from .identity import SELF_REFERENCE_RULE
 
 log = logging.getLogger(__name__)
@@ -439,6 +440,8 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                                 env.get("DISCORD_ALLOWED_USERS", "0"), env.get("BARMAN_SEARCH_USERS", ""))
             if not policy.in_server(message):
                 return {"action": "skip", "reason": "barman: outside configured server"}
+            if contextual and passive_session_for(bot, message):
+                return {"action": "skip", "reason": "barman: active banter reply"}
             if routes is None:
                 return {"action":"skip","reason":"barman: invalid reply routing"}
             author=getattr(message,'author',None)
