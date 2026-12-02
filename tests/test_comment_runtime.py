@@ -374,7 +374,8 @@ def test_timer_uses_only_new_target_lines_as_data(runtime):
 def test_text_model_pair_reaches_generator_and_editor(runtime):
     from barman.passive import Session
     r = runtime
-    r.env.update(BARMAN_COMMENT_MODEL='main', BARMAN_TEXT_FALLBACK='backup')
+    r.env.update(BARMAN_COMMENT_MODEL='moonshotai/kimi-k3.1-pro', BARMAN_TEXT_FALLBACK='backup')
     asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                 passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5))))
-    assert all(call['json']['models'] == ['main', 'backup'] for call in r.requests)
+    assert all(call['json']['models'] == ['moonshotai/kimi-k3.1-pro', 'backup'] for call in r.requests)
+    assert all(call['json']['reasoning'] == {'enabled': False} for call in r.requests)
