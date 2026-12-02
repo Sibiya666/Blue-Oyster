@@ -434,7 +434,11 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         autonomous = opening_history is not None
         if autonomous and passive is None:
             return False
-        soul = (home / "SOUL.md").read_text(encoding="utf-8")
+        if passive is not None and passive.level == 3:
+            from .passive import STYLE
+            soul = STYLE
+        else:
+            soul = (home / "SOUL.md").read_text(encoding="utf-8")
         recent = []
         if passive is None:
             async for item in message.channel.history(limit=8, before=message):
@@ -469,8 +473,10 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
         context = [(label(m.author), scrub(m.content)) for m in reversed(recent)]
         task = None
         if passive is not None:
-            from .passive import LEVEL_TONE, REPLY_TASK, STYLE, SILENCE_TOPIC, timer_task
+            from .passive import LEVEL_TONE, REPLY_TASK, SILENCE_TOPIC, timer_task
             task = timer_task() if autonomous else REPLY_TASK
+            if passive.level == 3:
+                task = "Напор 3. Сочини ехидный вопрос с одним матерным словом без звёздочек. " + task
         msgs = build_messages(scrub(soul), label(message.author), scrub(message.content), context,
                               conversational=settings.until is not None and passive is None, task=task)
         if passive is not None:
@@ -478,7 +484,6 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             seen = recent(home) + list(opening_history or ())
             msgs[0]["content"] += "\n" + skill(home)
             if passive.level == 3:
-                msgs[0]["content"] += "\n" + STYLE
                 from .battle_delivery import delivery_hint
                 from .battle_examples import style_example
                 target = "" if autonomous else scrub(message.content)[:600]

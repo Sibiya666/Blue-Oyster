@@ -290,3 +290,24 @@ def test_timer_discards_another_joke_about_silence(runtime, line):
     assert result == "Твой трон опять требует монетку для тележки."
     assert "Собеседник молчит" not in r.requests[0]["json"]["messages"][1]["content"]
     assert json.loads(r.requests[-1]["json"]["messages"][1]["content"])["autonomous"]
+
+
+@pytest.mark.parametrize('level', [1, 2, 3])
+@pytest.mark.parametrize('opening', [None, ()])
+def test_battle_voice_is_scoped_to_highest_pressure(runtime, level, opening):
+    from barman.passive import LEVEL_TONE, Session
+    r = runtime
+    mild = 'Умеренный мат допустим как редкий усилитель оценки.'
+    (r.home / 'SOUL.md').write_text(mild, encoding='utf-8')
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5), level=level)
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
+                                opening_history=opening, draft_only=True))
+    system, task = r.requests[0]['json']['messages']
+    assert (mild in system['content']) == (level != 3)
+    if level == 3:
+        assert 'Без риторических вопросов' not in system['content']
+        assert 'ставь точку' not in task['content']
+        assert 'ехидный вопрос' in LEVEL_TONE[level]
+        assert 'матерное слово' in LEVEL_TONE[level]
+    review = json.loads(r.requests[1]['json']['messages'][1]['content'])
+    assert review['tone'] == LEVEL_TONE[level]
