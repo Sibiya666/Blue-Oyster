@@ -20,6 +20,17 @@ _tasks: set = set()
 _URL = re.compile(r"https?://[^\s<>\[\]()]+", re.I)
 
 
+def route_text(body, env):
+    """Use the configured OpenRouter pair only for the primary text model."""
+    fallback = env.get("BARMAN_TEXT_FALLBACK")
+    if fallback and body.get("model") == env.get("BARMAN_COMMENT_MODEL"):
+        payload = dict(body)
+        primary = payload.pop("model")
+        payload["models"] = [primary, fallback]
+        return payload
+    return body
+
+
 @dataclass(frozen=True)
 class ChatPolicy:
     guild_id: str
@@ -305,7 +316,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as http:
             async def request(body):
                 if skills_session and not await skills_session.current():raise ValueError('skill turn expired')
-                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=body,
+                async with http.post("https://openrouter.ai/api/v1/chat/completions", json=route_text(body, env),
                                      headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"},
                                      allow_redirects=False) as response:
                     response.raise_for_status()

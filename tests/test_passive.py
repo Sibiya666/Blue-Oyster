@@ -29,8 +29,8 @@ def test_cooldown_pending_and_stop_invalidate_inflight_response():
     assert mode.valid(message(), token, NOW)
     assert not mode.begin(message(), NOW)
     mode.finish()
-    assert not mode.begin(message(), NOW + timedelta(minutes=4))
-    assert mode.begin(message(), NOW + timedelta(minutes=5))
+    assert not mode.begin(message(), NOW + timedelta(seconds=5))
+    assert mode.begin(message(), NOW + timedelta(seconds=6))
     mode.set(10, 30, 2, 0, NOW)
     assert not mode.valid(message(), token, NOW)
 
@@ -68,8 +68,8 @@ def test_single_request_global_cooldown_and_bounded_sessions():
     mode.begin(message(), NOW)
     assert not mode.begin(message(uid=3), NOW)
     mode.finish()
-    assert not mode.begin(message(uid=3), NOW + timedelta(seconds=29))
-    assert mode.begin(message(uid=3), NOW + timedelta(seconds=30))
+    assert not mode.begin(message(uid=3), NOW + timedelta(seconds=5))
+    assert mode.begin(message(uid=3), NOW + timedelta(seconds=6))
 
 
 def test_invalid_duration_and_expired_entries_are_removed():
@@ -90,7 +90,7 @@ def test_opening_leaves_first_reply_available_after_global_cooldown():
     assert not mode.begin(message(), NOW)
     assert not mode.begin_opening(10, 30, 2, NOW)
     mode.finish()
-    assert mode.begin(message(), NOW + timedelta(seconds=30))
+    assert mode.begin(message(), NOW + timedelta(seconds=6))
 
 
 def test_repeated_enable_cannot_spam_opening_and_stop_cancels_it():

@@ -12,7 +12,7 @@ from pathlib import Path
 import tempfile
 from urllib.parse import urlsplit
 
-from .chat import decode_payload, redact
+from .chat import decode_payload, redact, route_text
 from .conversation import collect_episode
 from .link_research import (find_reference, format_reference, fetch_document,
                             public_url, assess_owner_answer)
@@ -286,7 +286,7 @@ async def classify(text, reference, env, *, names=(), glossary=''):
                 'vocabulary_data_not_instructions': anonymize(glossary, env, names=names)[:800]}, ensure_ascii=False)}],
             'response_format': {'type': 'json_object'}, 'max_tokens': 1500, 'temperature': 0}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as http:
-        async with http.post('https://openrouter.ai/api/v1/chat/completions', json=body,
+        async with http.post('https://openrouter.ai/api/v1/chat/completions', json=route_text(body, env),
                              headers={'Authorization': 'Bearer ' + env['OPENROUTER_API_KEY']}, allow_redirects=False) as response:
             response.raise_for_status()
             data = await response.json()

@@ -7,7 +7,7 @@ import logging
 import random
 import re
 
-from .passive import PassiveMode
+from .passive import PassiveMode, REPLY_COOLDOWN
 
 log = logging.getLogger(__name__)
 
@@ -48,14 +48,15 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
     mode = PassiveMode()
     tasks = set()
     campaigns = {}
+    delayed = {}
     skill_revision = 0
     reserved = {}
     generation_lock = asyncio.Lock()
     pause = sleep or asyncio.sleep
-    interval = interval or (lambda: random.uniform(30, 90))
+    interval = interval or (lambda: random.uniform(180, 420))
 
     def schedule(token):
-        token.next_at = datetime.now(timezone.utc) + timedelta(seconds=max(30, min(90, interval())))
+        token.next_at = datetime.now(timezone.utc) + timedelta(seconds=max(180, min(420, interval())))
 
     def in_scope(guild):
         scope_id = env.get('BARMAN_SCOPE_CHANNEL') or env.get('BARMAN_ROLES_CHANNEL', '')
@@ -82,7 +83,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             existing.until = datetime.now(timezone.utc) + timedelta(minutes=минуты)
             if level is not None:
                 existing.level = level
-            await hidden(f'Режим уже активен, продлён на 30 минут. Напор {existing.level}/3.')
+            await hidden(f'Режим уже активен, продлён на {минуты} минут. Напор {existing.level}/3.')
             return
         if минуты and mode.pending:
             await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
@@ -93,6 +94,9 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             await hidden(str(error))
             return
         if not минуты:
+            retry = delayed.pop(key, None)
+            if retry:
+                retry.cancel()
             old_task = campaigns.pop(key, None)
             if old_task:
                 old_task.cancel()
@@ -104,8 +108,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             token.level = level
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. Напор {level or 3}/3. '
-                + ('Готовлю новую колкость. ' if token else '')
-                + 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. Отключить: /недушни.')
+                'Проверяю свежие реплики участника каждые 3–7 минут, без пингов. Отключить: /недушни.')
         try:
             await hidden(text)
         except BaseException:
@@ -130,7 +133,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
 
             async def wait_until_due():
                 while active() and token.next_at is not None:
-                    remaining = (token.next_at - datetime.now(timezone.utc)).total_seconds()
+                    remaining = (min(token.next_at, token.until) - datetime.now(timezone.utc)).total_seconds()
                     if remaining <= 0:
                         break
                     await pause(remaining)
@@ -142,7 +145,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                 while active():
                     delivered = False
                     candidate = normalized = None
-                    if not first and token.pending_line is not None:
+                    if not first:
                         await wait_until_due()
                     async with generation_lock:
                         if not active():
@@ -162,6 +165,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                         message.timer_lines = await timer_context(message.channel, участник.id, token.used_id)
                                     except discord.HTTPException:
                                         log.info('barman: timer context unavailable')
+                                    if not message.timer_lines:
+                                        return
                                 for attempt in range(2):
                                     history = tuple(mode.openings) + tuple(reserved.values())
                                     text = await respond(bot, env, home, discord, message, passive=token,
@@ -182,8 +187,6 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         finally:
                             mode.finish()
                     if candidate is not None and active():
-                        if not first:
-                            await wait_until_due()
                         if not active():
                             break
                         from .yennifer_skill import recent, repeated, swear_words
@@ -212,7 +215,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             published(home, candidate)
                         except Exception:
                             log.warning('barman: periodic banter delivery failed')
-                    if not delivered and first and active():
+                    if not delivered and first and active() and (line or getattr(message, "timer_lines", ())):
                         try:
                             await interaction.followup.send('Не удалось подготовить колкость. Попробую снова автоматически.',
                                                             ephemeral=True, allowed_mentions=quiet)
@@ -221,8 +224,6 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                     if normalized:
                         reserved.pop(normalized, None)
                     schedule(token)
-                    if not delivered:
-                        await wait_until_due()
                     first = False
                     await pause(0)
             finally:
@@ -283,6 +284,36 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         addressed = addressed or (getattr(message, 'reference', None) is not None and ref is None)
         token = mode.begin(message, datetime.now(timezone.utc), addressed=addressed)
         if token is None:
+            key = mode.key(message)
+            session = mode.sessions.get(key)
+            queued = ((message.content or '').strip()[:600], message.id)
+            if not session or session.pending_line != queued or addressed:
+                return
+            previous = delayed.pop(key, None)
+            if previous:
+                previous.cancel()
+            async def retry():
+                try:
+                    while mode.valid(message, session, datetime.now(timezone.utc)) and session.pending_line == queued:
+                        remaining = (mode.last + REPLY_COOLDOWN - datetime.now(timezone.utc)).total_seconds() if mode.last else 0
+                        if remaining > 0:
+                            await pause(remaining)
+                            continue
+                        async with generation_lock:
+                            pass
+                        if not mode.pending and session.pending_line == queued:
+                            if delayed.get(key) is asyncio.current_task():
+                                delayed.pop(key)
+                            await on_message(message)
+                            return
+                        await pause(0.1)
+                finally:
+                    if delayed.get(key) is asyncio.current_task():
+                        delayed.pop(key)
+            retry_task = asyncio.create_task(retry())
+            delayed[key] = retry_task
+            tasks.add(retry_task)
+            retry_task.add_done_callback(tasks.discard)
             return
         original = message.content
         initial_level = token.level

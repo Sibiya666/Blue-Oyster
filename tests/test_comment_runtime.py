@@ -195,7 +195,8 @@ def test_battle_examples_reach_only_passive_replies(runtime):
     from barman.passive import Session
 
     _, indexed = example_index()
-    assert len(indexed) == 200
+    assert len(indexed) == 216
+    assert sum(row['source_id'] == 'pub-workshop' for row, _, _ in indexed) == 16
     assert all(row['output'] in style_example(row['input']) for row, _, _ in indexed)
     assert style_example('!!!') == ''
     r = runtime
@@ -368,3 +369,12 @@ def test_timer_uses_only_new_target_lines_as_data(runtime):
     review = json.loads(r.requests[1]['json']['messages'][1]['content'])
     assert 'второй чайник' in review['source'] and review['autonomous'] and review['require_turn']
     assert 'OwnerPrivate' not in json.dumps(r.requests)
+
+
+def test_text_model_pair_reaches_generator_and_editor(runtime):
+    from barman.passive import Session
+    r = runtime
+    r.env.update(BARMAN_COMMENT_MODEL='main', BARMAN_TEXT_FALLBACK='backup')
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5))))
+    assert all(call['json']['models'] == ['main', 'backup'] for call in r.requests)

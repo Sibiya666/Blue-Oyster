@@ -12,7 +12,7 @@ import socket
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
-from .chat import _normal, redact, safe_url
+from .chat import _normal, redact, safe_url, route_text
 
 log = logging.getLogger(__name__)
 
@@ -259,7 +259,7 @@ async def assess_owner_answer(question, context, replies, env, *, scrub=lambda s
     body['max_tokens'] = 700
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=35), trust_env=False) as http:
-            async with http.post('https://openrouter.ai/api/v1/chat/completions', json=body,
+            async with http.post('https://openrouter.ai/api/v1/chat/completions', json=route_text(body, env),
                     headers={'Authorization':'Bearer '+env['OPENROUTER_API_KEY']}, allow_redirects=False) as response:
                 response.raise_for_status()
                 data = await response.json()
@@ -414,7 +414,7 @@ async def find_reference(question,context,env,*,images=(),glossary='',channel_hi
                         if not current:
                             entry['status'] = 'stale'
                             return None, None
-                    async with http.post('https://openrouter.ai/api/v1/chat/completions',json=body,
+                    async with http.post('https://openrouter.ai/api/v1/chat/completions',json=route_text(body, env),
                             headers={'Authorization':'Bearer '+env['OPENROUTER_API_KEY']},allow_redirects=False) as r:
                         r.raise_for_status();data=await r.json()
                     for field, key in (('generation_id', 'id'), ('response_model', 'model'), ('provider', 'provider')):
