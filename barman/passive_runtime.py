@@ -157,10 +157,12 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             await wait_until_due()
                         if not active():
                             break
-                        from .yennifer_skill import recent, repeated
+                        from .yennifer_skill import recent, repeated, swear_words
+                        published_lines = recent(home)
                         if (draft_level != token.level or draft_revision != skill_revision
                                 or (line is None and token.pending_line is not None)
-                                or repeated(candidate, recent(home))):
+                                or repeated(candidate, published_lines)
+                                or (draft_level == 3 and swear_words(candidate) & swear_words(" ".join(published_lines[-3:])))):
                             reserved.pop(normalized, None)
                             normalized = None
                             continue

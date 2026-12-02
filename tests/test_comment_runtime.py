@@ -321,3 +321,15 @@ def test_mention_of_mode_in_user_text_does_not_activate_it(runtime):
     system = r.requests[0]['json']['messages'][0]['content']
     assert 'Приложение включило /душни.' not in system
     assert 'матерное слово без цензуры' not in system
+
+
+def test_level_three_retries_recent_swear_without_sending_old_lines(runtime):
+    from barman.passive import Session
+    from barman.yennifer_skill import published
+    r = runtime
+    published(r.home, "Предыдущая приватная строчка, блядь!")
+    r.answers = ["Другой заход, блять?", "И нахера тебе будильник, который ты заводишь после обеда?"]
+    result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                            passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5)), draft_only=True))
+    assert result.startswith("И нахера")
+    assert "Предыдущая приватная" not in json.dumps(r.requests, ensure_ascii=False)

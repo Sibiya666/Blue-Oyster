@@ -1,5 +1,6 @@
 """Profile-local /душни skill and the last published punches."""
 import json
+import random
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -57,6 +58,33 @@ def published(home, text):
 
 def words(text):
     return tuple(re.findall(r"\w+", text.casefold().replace("ё", "е")))
+
+
+# Group inflections and common alternate spellings of the same expression.
+SWEARS = {
+    "блядь": r"бля(?:дь|ть)?",
+    "нахуй": r"нахуй", "нахер": r"нахер(?:а)?", "нахуя": r"нахуя",
+    "пиздёж": r"пиздеж\w*", "пиздеть": r"пизд(?:еть|ишь|ит|ят|и|ел\w*)",
+    "ёбаный": r"ебанн?\w*", "похуй": r"похуй", "заебись": r"заебись",
+    "нихуя": r"нихуя", "хуйня": r"хуйн\w*", "заебало": r"заебал\w*",
+    "пиздец": r"пиздец", "охуенно": r"охуенн?\w*", "дохуя": r"дохуя",
+    "хуёво": r"хуев\w*", "нехуй": r"нехуй", "сука": r"сука",
+}
+
+
+def swear_words(text):
+    normalized = text.casefold().replace("ё", "е")
+    return {word for word, pattern in SWEARS.items() if re.search(r"\b" + pattern + r"\b", normalized)}
+
+
+def vocabulary_hint(used):
+    available = sorted(SWEARS.keys() - used)
+    sample = random.sample(available, min(3, len(available)))
+    return ("Подбирай ругань по смыслу: фальшивая похвала, оценка отмазки или глагол действия. "
+            "Вплети слово в мысль. Варианты для этого хода: " + ", ".join(sample) + ". "
+            "Избегай недавних слов: " + (", ".join(sorted(used)) or "пока нет") + ". "
+            "Жаргон бери из темы собеседника. Дотерские выпады про руинера, афк-лес или агента Габена "
+            "уместны, когда речь о Доте. Для обычного разговора и таймера придумай бытовой образ.")
 
 
 @lru_cache(maxsize=1)
