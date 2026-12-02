@@ -5,10 +5,33 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 import random
+import re
 
 from .passive import PassiveMode
 
 log = logging.getLogger(__name__)
+
+
+async def timer_context(channel, user_id, used_id):
+    """Newest eligible remarks in this channel, returned in chronological order."""
+    lines = []
+    if not hasattr(channel, 'history'):
+        return lines
+    after = datetime.now(timezone.utc) - timedelta(minutes=15)
+    async for msg in channel.history(limit=10, after=after, oldest_first=False):
+        if msg.id <= used_id:
+            break
+        if msg.author.id != user_id or msg.author.bot or getattr(msg, 'webhook_id', None):
+            continue
+        content = (msg.content or '').strip()
+        if (not any(c.isalnum() for c in content) or content.startswith(('/', '!'))
+                or getattr(msg, 'reference', None) or getattr(msg, 'mentions', ())
+                or re.search(r'https?://|<[@#]|@everyone|@here', content, re.I)):
+            continue
+        lines.append((msg.id, content[:200]))
+        if len(lines) == 3:
+            break
+    return list(reversed(lines))
 
 
 def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=None):
@@ -133,6 +156,12 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         try:
                             async def generate():
                                 nonlocal candidate, normalized
+                                message.timer_lines = []
+                                if line is None:
+                                    try:
+                                        message.timer_lines = await timer_context(message.channel, участник.id, token.used_id)
+                                    except discord.HTTPException:
+                                        log.info('barman: timer context unavailable')
                                 for attempt in range(2):
                                     history = tuple(mode.openings) + tuple(reserved.values())
                                     text = await respond(bot, env, home, discord, message, passive=token,
@@ -161,6 +190,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         published_lines = recent(home)
                         if (draft_level != token.level or draft_revision != skill_revision
                                 or (line is None and token.pending_line is not None)
+                                or (message.timer_lines and message.timer_lines[-1][0] <= token.used_id)
                                 or repeated(candidate, published_lines)
                                 or (draft_level == 3 and swear_words(candidate) & swear_words(" ".join(published_lines[-3:])))):
                             reserved.pop(normalized, None)
@@ -174,6 +204,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                 delivery = interaction.channel.send(candidate, reference=source.to_reference(),
                                                                     allowed_mentions=quiet)
                             await asyncio.wait_for(delivery, timeout=5)
+                            if source_id or message.timer_lines:
+                                token.used_id = max(token.used_id, source_id or message.timer_lines[-1][0])
                             mode.openings.append(candidate)
                             delivered = True
                             from .yennifer_skill import published
@@ -266,6 +298,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         posted = await asyncio.wait_for(respond(bot, env, home, discord, message,
                                                                 passive=token, still_active=active), timeout=15)
                         if posted and active():
+                            token.used_id = max(token.used_id, message.id)
                             schedule(token)
             except Exception:
                 log.warning('barman: passive reply failed')

@@ -346,3 +346,25 @@ def test_level_three_retries_paraphrase_and_checks_shortened_punch(runtime):
     assert r.sent == ['Охуенный аттракцион для книг. Билет вниз бесплатный?']
     assert json.loads(r.requests[1]['json']['messages'][1]['content'])['require_turn']
     assert 'Редактор увидел пересказ' in r.requests[2]['json']['messages'][0]['content']
+
+
+def test_timer_uses_only_new_target_lines_as_data(runtime):
+    from barman.passive import Session
+    from barman.passive_runtime import timer_context
+    r = runtime
+    async def history(**kwargs):
+        assert kwargs['limit'] == 10 and kwargs['oldest_first'] is False
+        for mid, author, value in [(6, 8, 'чужая тайна'), (5, 2, 'OwnerPrivate купил чайник'),
+                                   (4, 2, 'https://private'), (3, 2, 'второй чайник'), (2, 2, 'уже обыграно')]:
+            yield NS(id=mid, author=NS(id=author, bot=False), content=value)
+    lines = asyncio.run(timer_context(NS(history=history), 2, 2))
+    assert [mid for mid, _ in lines] == [3, 5]
+    r.message.timer_lines = lines
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token,
+                                opening_history=(), draft_only=True))
+    system, task = r.requests[0]['json']['messages']
+    assert 'купил чайник' in task['content'] and 'купил чайник' not in system['content']
+    review = json.loads(r.requests[1]['json']['messages'][1]['content'])
+    assert 'второй чайник' in review['source'] and review['autonomous'] and review['require_turn']
+    assert 'OwnerPrivate' not in json.dumps(r.requests)
