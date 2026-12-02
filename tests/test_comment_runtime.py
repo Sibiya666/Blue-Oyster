@@ -333,3 +333,16 @@ def test_level_three_retries_recent_swear_without_sending_old_lines(runtime):
                             passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5)), draft_only=True))
     assert result.startswith("И нахера")
     assert "Предыдущая приватная" not in json.dumps(r.requests, ensure_ascii=False)
+
+
+def test_level_three_retries_paraphrase_and_checks_shortened_punch(runtime):
+    from barman.passive import Session
+    r = runtime
+    r.message.content = 'Полку повесил криво, зато видно пузырёк.'
+    r.answers = ['Пузырёк видно, полка кривая.', 'Охуенный аттракцион для книг. Билет вниз бесплатный?']
+    r.verdicts = ['ECHO', 'OK']
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
+                                passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5))))
+    assert r.sent == ['Охуенный аттракцион для книг. Билет вниз бесплатный?']
+    assert json.loads(r.requests[1]['json']['messages'][1]['content'])['require_turn']
+    assert 'Редактор увидел пересказ' in r.requests[2]['json']['messages'][0]['content']
