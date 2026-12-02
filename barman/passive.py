@@ -13,7 +13,6 @@ class Session:
     until: datetime
     last: datetime | None = None
     next_at: datetime | None = None
-    pending_line: tuple[str, int] | None = None
     level: int = 3
     used_id: int = 0
 
@@ -60,7 +59,7 @@ class PassiveMode:
     def valid(self, message, session, now):
         return bool(session and self.sessions.get(self.key(message)) is session and now < session.until)
 
-    def begin(self, message, now, *, addressed=False):
+    def eligible_session(self, message, now, *, addressed=False):
         self.prune(now)
         session = self.sessions.get(self.key(message))
         text = (message.content or '').strip()
@@ -68,10 +67,14 @@ class PassiveMode:
                 or getattr(message, 'webhook_id', None) or addressed or not any(c.isalnum() for c in text)
                 or text.startswith(('/', '!')) or re.search(r'https?://', text, re.I)):
             return None
-        if self.pending or (self.last is not None and now - self.last < REPLY_COOLDOWN):
-            session.pending_line = (text[:600], message.id)
+        return session
+
+    def begin(self, message, now, *, addressed=False):
+        session = self.eligible_session(message, now, addressed=addressed)
+        if session is None:
             return None
-        session.pending_line = None
+        if self.pending or (self.last is not None and now - self.last < REPLY_COOLDOWN):
+            return None
         self.pending = True
         session.last = self.last = now  # Failures/SKIP also consume the request budget.
         return session

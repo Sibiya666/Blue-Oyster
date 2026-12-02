@@ -88,6 +88,9 @@ def test_admin_command_enables_listener_and_stop_invalidates_delivery(runtime):
         r.clock.now += timedelta(minutes=5)
         await r.bot.listeners['on_message'](r.msg)
         await asyncio.sleep(0)
+        assert not r.calls
+        r.advance(10)
+        await until(lambda: r.calls)
         assert len(r.calls) == 1 and r.calls[0]['still_active']()
         await r.stop.callback(r.interaction, r.member)
         assert not r.calls[0]['still_active']()
@@ -137,6 +140,8 @@ def test_reinstall_disables_old_pending_delivery(runtime):
         r.clock.now += timedelta(minutes=5)
         await r.bot.listeners['on_message'](r.msg)
         await asyncio.sleep(0)
+        r.advance(10)
+        await until(lambda: r.calls)
         install_passive(r.bot, r.env, r.home, r.discord, r.respond, interval=lambda:180, sleep=r.pause)
         assert not r.calls[0]['still_active']()
         assert not r.bot._barman_passive[0].sessions
@@ -390,8 +395,11 @@ def test_timer_uses_latest_eligible_line_instead_of_waiting_draft(runtime, lates
         await until(lambda: r.sleepers)
         for mid, line in enumerate(['Первая реплика сюда', latest, '/команда с аргументом'], 100):
             await r.bot.listeners['on_message'](NS(**{**vars(r.msg), 'id': mid, 'content': line}))
-        await until(lambda: any((due-r.clock.now).total_seconds() == 6 for due, _ in r.sleepers))
-        r.advance(6)
+        await until(lambda: any((due-r.clock.now).total_seconds() == 10 for due, _ in r.sleepers))
+        r.advance(9)
+        await asyncio.sleep(0)
+        assert not r.calls
+        r.advance(1)
         await until(lambda: r.calls)
         assert len(r.public) == 1
         assert len(r.calls) == 1 and r.calls[0]['observed_message_id'] == 101
@@ -431,7 +439,7 @@ def test_only_configured_owner_can_teach_in_scope(runtime, author, guild, accept
     assert r.sent[-1][1]["ephemeral"]
 
 
-def test_empty_channel_skips_generation_silently(runtime):
+def test_empty_channel_opens_once_then_skips_idle_ticks(runtime):
     r = runtime
     async def empty(**kwargs):
         for item in ():
@@ -440,6 +448,43 @@ def test_empty_channel_skips_generation_silently(runtime):
     async def run():
         await r.command.callback(r.interaction, r.member)
         await until(lambda: r.sleepers)
-        assert not r.opening_calls and not r.public and len(r.sent) == 1
+        assert len(r.public) == len(r.opening_calls) == 1
+        r.advance(180)
+        await until(lambda: any(due > r.clock.now for due, _ in r.sleepers))
+        assert len(r.public) == len(r.opening_calls) == 1
         await r.stop.callback(r.interaction, r.member)
+    asyncio.run(run())
+
+
+def test_typing_starts_at_activation_and_ten_seconds_after_target(runtime):
+    from contextlib import asynccontextmanager
+
+    r = runtime
+    starts = []
+
+    @asynccontextmanager
+    async def typing():
+        starts.append(r.clock.now)
+        yield
+
+    r.msg.channel.typing = r.interaction.channel.typing = typing
+
+    async def run():
+        start = r.clock.now
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.public)
+        await r.bot.listeners['on_message'](r.msg)
+        await asyncio.sleep(0)
+        r.advance(9)
+        await asyncio.sleep(0)
+        assert starts == [start]
+        r.advance(1)
+        await until(lambda: r.calls)
+        assert starts == [start, start + timedelta(seconds=10)]
+        await r.bot.listeners['on_message'](r.msg)
+        await r.stop.callback(r.interaction, r.member)
+        r.advance(10)
+        await until(lambda: not r.bot._barman_passive_tasks)
+        assert len(starts) == 2
+
     asyncio.run(run())
