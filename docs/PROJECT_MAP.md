@@ -24,7 +24,7 @@
 | Скриншоты и OCR | `barman/screenshots.py`, `deploy/Dockerfile.ocr` | `tests/test_screenshots.py`, `tests/test_screenshots_rapid.py` |
 | Личность и эмодзи (Йенифер добавлена, сверено 2026-12-01) | `persona/`, новая вариация `persona/SOUL.yennefer.md`, `deploy/render_soul.py` | `tests/test_render_soul.py` |
 | Руби в текстовых ответах (сверено 2026-12-06) | `persona/SOUL.rubi.md` выбирается через `BARMAN_SOUL=rubi`. `barman/rubi_discord.py` проверяет ответы перед отправкой. `deploy/update.sh` сохраняет прежнюю личность голоса в `VOICE_SOUL.md` | `tests/test_rubi_discord.py`, `tests/test_routed_chat.py`, `tests/test_search_quality.py`, `tests/test_update_sh.py` |
-| Выкатка и совместимость Hermes | `deploy/update.sh`, `deploy/check_chat_runtime.py`, `deploy/stale_sessions.py` | `tests/test_update_sh.py`, `tests/test_chat_runtime.py`, `tests/test_stale_sessions.py` |
+| Выкатка и совместимость Hermes (маршрут модели добавлен 2026-12-06) | `deploy/update.sh`, `deploy/check_chat_runtime.py`, `deploy/stale_sessions.py`; `deploy/configure_chat_model.py` закрепляет Kimi за `wafer/us` при выкладке | `tests/test_update_sh.py`, `tests/test_chat_runtime.py`, `tests/test_stale_sessions.py`, `tests/test_configure_chat_model.py` |
 
 Политика чата проверяется до вызовов моделей и доставки. `dialogue.py` хранит ограниченный контекст; исследовательский pipeline и публичный fetch имеют собственные ограничения. Не переносить их возможности в обычный чат без отдельной задачи и проверок.
 

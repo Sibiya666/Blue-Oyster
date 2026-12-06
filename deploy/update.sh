@@ -109,7 +109,10 @@ SCOPECH="${CH:-${AICH%%,*}}"
 ssh -i "$KEY" "root@$IP" "docker exec -i -u 10000 $CT python3 - /opt/data chat-policy-probe" < "$REPO/deploy/check_chat_runtime.py" \
   || { echo "Политика чата недоступна — каналы не расширяю"; exit 1; }
 hermes_set display.busy_input_mode queue  # дописал, пока бармен думает — отдельный ответ, без «перенаправил запуск»
-[ -z "$AIMODEL" ] || { hermes_set model.default "$AIMODEL"; echo "Модель разговора: $AIMODEL"; }
+if [ -n "$AIMODEL" ]; then
+  ssh -i "$KEY" "root@$IP" "python3 - '$DATA/config.yaml' '$AIMODEL'" < "$REPO/deploy/configure_chat_model.py"
+  echo "Модель разговора: $AIMODEL"
+fi
 set_env DISCORD_COMMAND_SYNC_POLICY off
 set_env DISCORD_AUTO_THREAD false
 set_env DISCORD_THREAD_REQUIRE_MENTION true
