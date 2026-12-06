@@ -415,6 +415,8 @@ def test_rubi_opening_gives_moderation_time_without_bypassing_it(runtime, monkey
 
     r = runtime
     (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.env["BARMAN_COMMENT_MODEL"] = "moonshotai/kimi-k3.1-pro"
+    r.env["BARMAN_TEXT_FALLBACK"] = "deepseek/deepseek-v4.1-flash-1017"
     draft = "Подвинь трон. Кассиру тесно."
     r.answers = [draft]
     r.verdicts = ["OK"]
@@ -431,5 +433,6 @@ def test_rubi_opening_gives_moderation_time_without_bypassing_it(runtime, monkey
     ))
 
     assert checked == [(draft, 7)]
+    assert all(req["json"].get("model") == "anthropic/claude-haiku-5.5" for req in r.requests)
     assert result == (draft if allowed else False)
     assert r.sent == []

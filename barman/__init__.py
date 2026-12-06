@@ -438,7 +438,7 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
             return False
         soul = (home / "SOUL.md").read_text(encoding="utf-8")
         rubi_active = is_rubi_soul(soul)
-        rubi_banter = rubi_active and passive is not None and not autonomous
+        rubi_banter = rubi_active and passive is not None
         recent = []
         if passive is None:
             async for item in message.channel.history(limit=8, before=message):
