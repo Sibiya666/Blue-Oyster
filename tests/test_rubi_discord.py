@@ -9,9 +9,10 @@ from barman.chat import install_chat_hooks
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [
-    ("ALLOW", "Ладно, я проверила."),
-    ("BLOCK", "Давай без такого. О чём ещё поговорим?"),
+    ('{"allow":true}', "Ладно, я проверила."),
+    ('{"allow":false}', "Давай без такого. О чём ещё поговорим?"),
     (None, "Давай без такого. О чём ещё поговорим?"),
+    ('{"allow":"true"}', "Давай без такого. О чём ещё поговорим?"),
     ("ALLOW, но есть оговорки", "Давай без такого. О чём ещё поговорим?"),
 ])
 def test_gateway_filters_rubi_before_delivery(tmp_path, monkeypatch, verdict, expected):
@@ -25,9 +26,11 @@ def test_gateway_filters_rubi_before_delivery(tmp_path, monkeypatch, verdict, ex
         async def __aexit__(self, *args):
             pass
 
-        def post(self, url, *, json, **kwargs):
+        def post(self, url, *, json: dict, **kwargs):
             assert not json.get("tools") and not json.get("plugins")
-            assert json["messages"][-1]["content"] == "Ладно, я проверила."
+            assert json["reasoning"] == {"enabled": False}
+            assert json["response_format"]["type"] == "json_schema"
+            assert json["messages"][-1]["content"] == '{"candidate": "Ладно, я проверила."}'
             return self
 
         def raise_for_status(self):

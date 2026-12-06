@@ -448,7 +448,7 @@ def test_rubi_search_checks_outgoing_text_and_preserves_verified_source_on_allow
     if verdict == "BLOCK":
         answer = "В источнике процитирована откровенная сексуальная сцена."
         state.data = result(answer=answer)
-    state.assessments = [state.data, {"choices": [{"message": {"content": verdict}}]}]
+    state.assessments = [state.data, {"choices": [{"message": {"content": json.dumps({"allow": verdict == "ALLOW"})}}]}]
     soul = Path("persona/SOUL.rubi.md").read_text()
 
     with caplog.at_level(logging.INFO):
@@ -460,7 +460,7 @@ def test_rubi_search_checks_outgoing_text_and_preserves_verified_source_on_allow
     assert state.posts[0]["json"]["tools"][0]["type"] == "openrouter:web_search"
     check = state.posts[-1]["json"]
     assert "tools" not in check
-    assert check["messages"][-1]["content"] == f"{answer}\n<{URL}>"
+    assert json.loads(check["messages"][-1]["content"]) == {"candidate": f"{answer}\n<{URL}>"}
     if verdict == "ALLOW":
         assert state.replies == [f"Полный релиз — 11 декабря 2026 года.\n<{URL}>"]
         assert audit(caplog)["status"] == "grounded_search"
