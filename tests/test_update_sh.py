@@ -2,9 +2,11 @@
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -31,7 +33,9 @@ def _exe(path: Path, body: str) -> None:
 def fake(tmp_path):
     b = tmp_path / "bin"
     b.mkdir()
-    _exe(b / "ssh", '#!/bin/sh\nfor a; do last=$a; done; sh -c "$last"\n')
+    _exe(b / "ssh", '#!/bin/sh\nfor a; do last=$a; done\n'
+         'case "$last" in "python3 - "*) printf "ssh %s\\n" "$last" >> "$LOG" ;; esac\n'
+         'sh -c "$last"\n')
     _exe(b / "rsync", '#!/bin/sh\necho "rsync $*" >> "$LOG"\n')
     _exe(b / "chown", '#!/bin/sh\necho "chown $*" >> "$LOG"\n')
     _exe(b / "docker", FAKE_DOCKER)
@@ -43,7 +47,7 @@ def fake(tmp_path):
     (prod / "config.yaml").write_text("model: x\n")
     (prod / ".env").write_text("DISCORD_BOT_TOKEN=PROD\nOPENROUTER_API_KEY=sk-or-x\n")
     (tmp_path / "state").mkdir()
-    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
+    env = {**os.environ, "PATH": f"{b}:{Path(sys.executable).parent}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"),
            "CFG": str(tmp_path / "cfg"), "STATE": str(tmp_path / "state"), "BARMAN_PROD_DATA": str(prod)}
     return tmp_path, env
 
@@ -79,6 +83,29 @@ def test_redeploy_with_token_fixes_owner_again(fake):
     assert any(l.startswith(f"chown 10000:10000 {data}/.env.") for l in log)  # владелец ставится до mv
     assert not any(l.startswith("docker run") for l in log)  # контейнер уже есть — не пересоздаём
     assert "DISCORD_BOT_TOKEN=t2" in (data / ".env").read_text()
+
+
+def test_test_deploy_pins_kimi_and_keeps_deepseek_reserve(fake):
+    tmp, env = fake
+    data = tmp / "test"
+    deployed = _run(
+        env, BARMAN_TARGET="test", BARMAN_DATA=str(data), BARMAN_BOT_TOKEN="t1",
+        BARMAN_SOUL="rubi", BARMAN_AI_MODEL="moonshotai/kimi-k3.1-pro",
+        BARMAN_TEXT_FALLBACK="deepseek/deepseek-v4.1-flash-1017",
+    )
+    assert deployed.returncode == 0, deployed.stdout + deployed.stderr
+    config = yaml.safe_load((data / "config.yaml").read_text())
+    alias = config["model"]["provider"].removeprefix("custom:")
+    assert config["model"]["default"] == "moonshotai/kimi-k3.1-pro"
+    routing = config["providers"][alias]["extra_body"]["provider"]
+    assert routing["only"] == ["wafer/us"]
+    assert routing["allow_fallbacks"] is False
+    assert config["fallback_providers"] == [
+        {"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017"},
+    ]
+    log = (tmp / "log").read_text()
+    assert log.index("fallback_providers") < log.index("ssh python3 - ")
+    assert "## Рамки Руби в Discord" in (data / "SOUL.md").read_text()
 
 
 def test_prod_default_target_untouched(fake):

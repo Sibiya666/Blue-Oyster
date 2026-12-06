@@ -125,6 +125,10 @@ if [ -n "$TEXT_FALLBACK" ]; then
   hermes_set model.provider openrouter
   ssh -i "$KEY" "root@$IP" "docker exec -u 10000 $CT hermes config set --force fallback_providers '[{\"provider\":\"openrouter\",\"model\":\"$TEXT_FALLBACK\"}]' >/dev/null"
 fi
+if [ "$TARGET" = test ] && [ "$AIMODEL" = moonshotai/kimi-k3.1-pro ]; then
+  # Apply the Kimi endpoint after the fallback setup resets model.provider.
+  ssh -i "$KEY" "root@$IP" "python3 - '$DATA/config.yaml' '$AIMODEL'" < "$REPO/deploy/configure_chat_model.py"
+fi
 set_env DISCORD_COMMAND_SYNC_POLICY off
 set_env DISCORD_AUTO_THREAD false
 set_env DISCORD_THREAD_REQUIRE_MENTION true
