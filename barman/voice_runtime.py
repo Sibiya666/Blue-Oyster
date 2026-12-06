@@ -267,7 +267,10 @@ class VoiceController:
                 api = self.api
                 if api is None:
                     from .voice_api import OpenRouterVoice
-                    soul = (self.home / 'SOUL.md').read_text(encoding='utf-8')
+                    from .rubi_discord import is_rubi_soul
+                    soul = (self.home / "SOUL.md").read_text(encoding="utf-8")
+                    if is_rubi_soul(soul):
+                        soul = (self.home / "VOICE_SOUL.md").read_text(encoding="utf-8")
                     api = OpenRouterVoice(self.env, self.settings, soul)
                 client = await channel.connect(cls=receiver.VoiceRecvClient, timeout=20, reconnect=False,
                                                self_deaf=False, self_mute=False)

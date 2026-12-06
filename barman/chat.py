@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from .identity import SELF_REFERENCE_RULE
+from .rubi_discord import SAFE_REPLY, is_rubi_soul, reply_allowed
 
 log = logging.getLogger(__name__)
 _tasks: set = set()
@@ -279,7 +280,7 @@ def redact(text: str, env: dict) -> str:
 
 async def answer_owner(message, text: str, env: dict, home: Path, *, history=None,
                        link_only=False, before_send=None, link_context=None, soul_text=None,
-                       conversation_context=None,skills_session=None) -> str | None:
+                       conversation_context=None,skills_session=None, rubi_active=False) -> str | None:
     import aiohttp
     from .skills import add_skill_context,skill_proposal
     if link_only:skills_session=None
@@ -294,6 +295,7 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         link_message = {"role": "user", "content": json.dumps({"link_request": {
             key: redact(str(link_context.get(key) or ""), env)[:limit]
             for key, limit in (("question", 2000), ("context", 4000))}}, ensure_ascii=False)}
+    soul = ""
     attempts = []
     previous_search = None
     result = {"prose": "С поиском сейчас не вышло. Попробуй позже.", "source": None,
@@ -371,6 +373,9 @@ async def answer_owner(message, text: str, env: dict, home: Path, *, history=Non
         result.update(prose="Не смогла подтвердить ответ надёжным источником.",
                       source=None, status="unverified_response", reason="secret_in_source")
     reply = result["prose"] + (f"\n<{result['source']}>" if result["source"] else "")
+    if not link_only and (rubi_active or is_rubi_soul(soul)) and not await reply_allowed(reply, env):
+        result.update(prose=SAFE_REPLY, source=None, status="content_blocked", reason="discord_boundary")
+        reply = SAFE_REPLY
     if link_only:
         reply = f"<{result['source']}>" if result["status"] == "grounded_search" and result["source"] else ""
     import discord
@@ -491,7 +496,9 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                                 from .link_pilot import anonymize
                                 names=[getattr(member,k,'') for member in [author,*getattr(message.guild,'members',[])]
                                        for k in ('name','display_name','global_name') if getattr(member,k,'')]
-                                soul=anonymize((home/'SOUL.md').read_text(),env,names=names)
+                                soul = (home / "SOUL.md").read_text(encoding="utf-8")
+                                rubi_active = is_rubi_soul(soul)
+                                soul = anonymize(soul, env, names=names)
                                 prompt=current
                                 if context.rows:
                                     # Context has its own user-data boundary; the current request remains last.
@@ -499,11 +506,15 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                                     soul+='\n'+common_context.CONTEXT_RULES
                                 prose=await generate_reply(prompt,history,soul,env,skills_session=skills_session)
                                 if not isinstance(prose,str) or not prose.strip():return
+                                reply = clean_answer(redact(prose, env))
+                                approved = not rubi_active or await reply_allowed(reply, env)
+                                if not approved:
+                                    reply = prose = SAFE_REPLY
                                 if context.snapshots and not await context.fresh():return
                                 import discord
-                                await message.reply(clean_answer(redact(prose,env)),mention_author=False,
+                                await message.reply(reply,mention_author=False,
                                                     allowed_mentions=discord.AllowedMentions.none(),suppress_embeds=True)
-                                if skills_session:await skills_session.save(skills_session.proposal)
+                                if skills_session and approved:await skills_session.save(skills_session.proposal)
                             if isinstance(prose, str):
                                 memory.remember(key, redact(current, env), redact(prose, env))
                     except Exception:
@@ -533,8 +544,20 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
         if self_id and any(getattr(u,'id',None)==self_id for u in getattr(message,'mentions',[])):return
         await process(message,contextual=True)
 
-    def shorten(*, response_text, platform="", **kwargs):
-        return clean_answer(response_text) if platform == "discord" else None
+    async def shorten(*, response_text, platform="", **kwargs):
+        if platform != "discord":
+            return None
+        prose = clean_answer(response_text)
+        try:
+            soul = (home / "SOUL.md").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return prose
+        except (OSError, UnicodeError):
+            return SAFE_REPLY
+        if not is_rubi_soul(soul):
+            return prose
+        prose = redact(prose, env)
+        return prose if await reply_allowed(prose, env) else SAFE_REPLY
 
     ctx.register_hook("pre_gateway_dispatch", dispatch)
     ctx.register_hook("transform_llm_output", shorten)

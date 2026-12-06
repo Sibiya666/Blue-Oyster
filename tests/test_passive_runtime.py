@@ -371,3 +371,25 @@ def test_timer_never_posts_after_expiry_or_scope_loss(runtime, reason):
         await until(lambda: not r.bot._barman_passive_tasks)
         assert len(r.public) == 1
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("rubi", [True, False])
+def test_rubi_retries_an_unsuitable_improvised_opening(runtime, rubi):
+    r = runtime
+    r.opening_replies[:] = [False, 'У стойки ставки: чей довод переживёт лёд?']
+    marker = '\n## Рамки Руби в Discord\n' if rubi else ''
+    (r.home / 'SOUL.md').write_text('Личность Бармена' + marker)
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.sleepers)
+        initial_calls = [call for call in r.opening_calls if not call['opening_history']]
+        assert len(initial_calls) == (2 if rubi else 1)
+        if rubi:
+            assert r.public == [('Fidel, У стойки ставки: чей довод переживёт лёд?',
+                                 {'allowed_mentions': 'none'})]
+        else:
+            assert not r.public and 'не удалось' in r.sent[1][0].casefold()
+        await r.stop.callback(r.interaction, r.member)
+
+    asyncio.run(run())

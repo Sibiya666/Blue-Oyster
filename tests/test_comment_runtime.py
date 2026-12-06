@@ -134,3 +134,30 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
     result = asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message,
                                         passive=token, opening_history=(), draft_only=True))
     assert result == 'Одна фраза. Вторая.' and not r.sent
+
+
+@pytest.mark.parametrize("opening", [None, ()])
+def test_rubi_banter_uses_haiku_and_checks_the_reply(runtime, monkeypatch, opening):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.env["BARMAN_COMMENT_MODEL"] = "moonshotai/kimi-k3.1-pro"
+    checks = []
+
+    async def allow(text, env, *, timeout=3):
+        checks.append((text, timeout))
+        return True
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", allow)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token, opening_history=opening, draft_only=True
+    ))
+
+    body = r.requests[0]["json"]
+    assert body["model"] == "anthropic/claude-haiku-5.5"
+    assert checks == [(result, 3 if opening is None else 7)]
+    if opening is not None:
+        assert "Импровизируй" in body["messages"][0]["content"]
+    assert not r.sent
