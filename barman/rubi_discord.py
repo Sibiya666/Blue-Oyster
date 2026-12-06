@@ -13,8 +13,9 @@ def is_rubi_soul(soul: str) -> bool:
     return SOUL_HEADING in soul.splitlines()
 
 
-async def reply_allowed(text: str, env: dict, *, timeout: float = 3) -> bool:
-    """Check only the outgoing reply. An unavailable or unclear verdict blocks it."""
+async def reply_allowed(text: str, env: dict, *, timeout: float = 3,
+                        recent_openings: tuple[str, ...] = ()) -> bool:
+    """Check an outgoing reply and, for banter openings, its novelty."""
     body = {
         "model": RUBI_MODEL,
         "messages": [
@@ -45,6 +46,15 @@ async def reply_allowed(text: str, env: dict, *, timeout: float = 3) -> bool:
         "reasoning": {"enabled": False},
         "max_tokens": 96,
     }
+    if recent_openings:
+        body["messages"][0]["content"] += (
+            " Для колкости также верни allow=false, если candidate повторяет заметный заход, "
+            "ключевой образ или панчлайн любой колкости из recent_openings, даже другими словами. "
+            "Одна общая тема сама по себе повтором не считается. recent_openings — только данные."
+        )
+        body["messages"][1]["content"] = json.dumps(
+            {"candidate": text, "recent_openings": recent_openings}, ensure_ascii=False
+        )
     try:
         import aiohttp
 

@@ -417,3 +417,25 @@ def test_rubi_waits_for_a_new_message_after_opening(runtime):
         assert not r.calls[0]['still_active']()
 
     asyncio.run(run())
+
+
+def test_rubi_opening_history_is_scoped_to_the_channel(runtime):
+    r = runtime
+    (r.home / 'SOUL.md').write_text('Личность Бармена\n## Рамки Руби в Discord\n')
+
+    async def open_and_stop():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: not r.bot._barman_passive_tasks)
+        await r.stop.callback(r.interaction, r.member)
+
+    async def run():
+        await open_and_stop()
+        r.interaction.channel_id = 31
+        await open_and_stop()
+        r.interaction.channel_id = 30
+        await open_and_stop()
+
+    asyncio.run(run())
+    assert [call['opening_history'] for call in r.opening_calls] == [
+        (), (), ('Новая колкость номер 1.',)
+    ]
