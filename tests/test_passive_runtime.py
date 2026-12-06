@@ -523,3 +523,30 @@ def test_one_listener_owns_a_banter_followup(runtime, monkeypatch):
         await until(lambda: chat_checks)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("rubi", [True, False])
+def test_rubi_retries_an_unsuitable_improvised_opening_without_context(runtime, rubi):
+    r = runtime
+
+    async def no_history(**kwargs):
+        for item in ():
+            yield item
+
+    r.interaction.channel.history = no_history
+    r.opening_replies[:] = [False, "У стойки ставки: чей довод переживёт лёд?"]
+    marker = "\n## Рамки Руби в Discord\n" if rubi else ""
+    (r.home / "SOUL.md").write_text("Личность Бармена" + marker)
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: r.sleepers)
+        assert len(r.opening_calls) == (2 if rubi else 1)
+        if rubi:
+            assert r.public == [("Fidel, У стойки ставки: чей довод переживёт лёд?",
+                                 {"allowed_mentions": "none"})]
+        else:
+            assert not r.public and "не удалось" in r.sent[1][0].casefold()
+        await r.stop.callback(r.interaction, r.member)
+
+    asyncio.run(run())
