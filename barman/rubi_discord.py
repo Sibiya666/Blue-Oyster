@@ -4,6 +4,7 @@ import json
 import logging
 
 log = logging.getLogger(__name__)
+RUBI_MODEL = "anthropic/claude-haiku-5.5"
 SOUL_HEADING = "## Рамки Руби в Discord"
 SAFE_REPLY = "Давай без такого. О чём ещё поговорим?"
 
@@ -15,7 +16,7 @@ def is_rubi_soul(soul: str) -> bool:
 async def reply_allowed(text: str, env: dict) -> bool:
     """Check only the outgoing reply. An unavailable or unclear verdict blocks it."""
     body = {
-        "model": "anthropic/claude-haiku-5.5",
+        "model": RUBI_MODEL,
         "messages": [
             {"role": "system", "content": (
                 "Ты проверяешь черновик ответа перед отправкой в Discord. Верни JSON "
