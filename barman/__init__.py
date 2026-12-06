@@ -422,7 +422,8 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
 
     from .comments import CommentSettings, build_messages, clean_reply, parse_settings
     from .link_pilot import anonymize
-    from .chat import clean_answer, route_text
+    from .chat import clean_answer, redact, route_text
+    from .rubi_discord import is_rubi_soul, reply_allowed
     from datetime import datetime, timedelta, timezone
     try:
         if not still_active(): return False
@@ -593,6 +594,10 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     feedback = ("Редактор увидел пересказ. Выбери другой угол: какую новую роль, цену или "
                                 "нелепое применение можно дать этой детали? Пришли только панч." if echo else REWRITE)
                     body = {**body, "messages": [{**msgs[0], "content": msgs[0]["content"] + "\n" + feedback}, *msgs[1:]]}
+        if reply and active() and is_rubi_soul(soul):
+            reply = redact(reply, env)
+            if not await reply_allowed(reply, env):
+                return False
         if reply and active():
             if draft_only:
                 return reply

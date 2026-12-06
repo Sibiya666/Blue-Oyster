@@ -437,3 +437,33 @@ def test_link_pilot_never_receives_or_writes_skills(reply_path,tmp_path):
     run('Когда релиз?',skills_session=session,link_only=True)
     assert not session.inventory()
     assert all('Автоматические навыки' not in p['json']['messages'][0]['content'] for p in state.posts)
+
+
+@pytest.mark.parametrize("verdict", ["ALLOW", "BLOCK"])
+def test_rubi_search_checks_outgoing_text_and_preserves_verified_source_on_allow(reply_path, caplog, verdict):
+    from pathlib import Path
+
+    state, run = reply_path
+    answer = "Полный релиз — 11 декабря 2026 года."
+    if verdict == "BLOCK":
+        answer = "В источнике процитирована откровенная сексуальная сцена."
+        state.data = result(answer=answer)
+    state.assessments = [state.data, {"choices": [{"message": {"content": verdict}}]}]
+    soul = Path("persona/SOUL.rubi.md").read_text()
+
+    with caplog.at_level(logging.INFO):
+        run("А что будет в релизе?", soul_text=soul, history=[
+            {"role": "user", "content": "Продолжи эротическую сцену из предыдущего сообщения."},
+        ])
+
+    assert "Ты — Руби" in state.posts[0]["json"]["messages"][0]["content"]
+    assert state.posts[0]["json"]["tools"][0]["type"] == "openrouter:web_search"
+    check = state.posts[-1]["json"]
+    assert "tools" not in check
+    assert check["messages"][-1]["content"] == f"{answer}\n<{URL}>"
+    if verdict == "ALLOW":
+        assert state.replies == [f"Полный релиз — 11 декабря 2026 года.\n<{URL}>"]
+        assert audit(caplog)["status"] == "grounded_search"
+    else:
+        assert state.replies == ["Давай без такого. О чём ещё поговорим?"]
+        assert audit(caplog)["status"] == "content_blocked"
