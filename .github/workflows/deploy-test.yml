@@ -5,7 +5,7 @@ name: deploy-test
 # Бар не трогает.
 # Секреты — те же, что у бара, но с префиксом TEST_:
 #   TEST_DISCORD_BOT_TOKEN (токен тестового бота; обязателен для первого запуска),
-#   TEST_BARMAN_AI_USERS / TEST_BARMAN_AI_CHANNELS / TEST_BARMAN_SOUL / TEST_BARMAN_EMOJI,
+#   TEST_BARMAN_AI_USERS / TEST_BARMAN_AI_CHANNELS / TEST_BARMAN_EMOJI,
 #   TEST_BARMAN_COMMENT_USERS / TEST_BARMAN_COMMENT_CHANCE / TEST_BARMAN_COMMENT_COOLDOWN_MIN, TEST_BARMAN_ROLES_CHANNEL.
 # Доступ к серверу — общие VPS_HOST / VPS_SSH_KEY / VPS_KNOWN_HOSTS.
 on:
@@ -52,7 +52,7 @@ jobs:
       BARMAN_AI_CHANNELS: ${{ secrets.TEST_BARMAN_AI_CHANNELS }}
       BARMAN_SEARCH_OWNER: ${{ secrets.TEST_BARMAN_SEARCH_OWNER }}
       BARMAN_SEARCH_USERS: ${{ secrets.TEST_BARMAN_SEARCH_USERS }}
-      BARMAN_SOUL: ${{ secrets.TEST_BARMAN_SOUL }}
+      BARMAN_SOUL: rubi
       BARMAN_EMOJI: ${{ secrets.TEST_BARMAN_EMOJI }}
       BARMAN_AI_MODEL: moonshotai/kimi-k3.1-pro
       BARMAN_TEXT_FALLBACK: deepseek/deepseek-v4.1-flash-1017
