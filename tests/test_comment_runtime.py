@@ -436,3 +436,31 @@ def test_rubi_opening_gives_moderation_time_without_bypassing_it(runtime, monkey
     assert all(req["json"].get("model") == "anthropic/claude-haiku-5.5" for req in r.requests)
     assert result == (draft if allowed else False)
     assert r.sent == []
+
+
+def test_rubi_improvises_an_opening_without_fresh_remarks(runtime, monkeypatch):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.message.content = ""
+    r.message.timer_lines = []
+    draft = "Ставлю кружку: твой следующий довод опоздает."
+    r.answers = [draft]
+    r.verdicts = ["OK"]
+    moderated = []
+
+    async def check(text, env, *, timeout):
+        moderated.append(text)
+        return True
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", check)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5), level=3)
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token, opening_history=(), draft_only=True
+    ))
+
+    messages = r.requests[0]["json"]["messages"]
+    assert "Импровизируй" in messages[0]["content"]
+    assert messages[1]["content"] == "Начни свободную дружескую пикировку."
+    assert result == draft and moderated == [draft] and r.sent == []
