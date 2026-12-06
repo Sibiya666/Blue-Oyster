@@ -13,7 +13,7 @@ def is_rubi_soul(soul: str) -> bool:
     return SOUL_HEADING in soul.splitlines()
 
 
-async def reply_allowed(text: str, env: dict) -> bool:
+async def reply_allowed(text: str, env: dict, *, timeout: float = 3) -> bool:
     """Check only the outgoing reply. An unavailable or unclear verdict blocks it."""
     body = {
         "model": RUBI_MODEL,
@@ -49,8 +49,8 @@ async def reply_allowed(text: str, env: dict) -> bool:
         import aiohttp
 
         # Keep the check within Hermes' callback timeout, including cleanup.
-        async with asyncio.timeout(3):
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3), trust_env=False) as http:
+        async with asyncio.timeout(timeout):
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=False) as http:
                 async with http.post("https://openrouter.ai/api/v1/chat/completions", json=body,
                                      headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"},
                                      allow_redirects=False) as response:

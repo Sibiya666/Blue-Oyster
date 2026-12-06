@@ -407,3 +407,29 @@ def test_rubi_banter_turns_the_nickname_without_bypassing_moderation(runtime, mo
     assert "Не цитируй прозвище" in r.requests[0]["json"]["messages"][0]["content"]
     assert moderated == ["Жюри по прозвищам сегодня явно без кворума."]
     assert r.sent == (moderated if allowed else [])
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_rubi_opening_gives_moderation_time_without_bypassing_it(runtime, monkeypatch, allowed):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    draft = "Подвинь трон. Кассиру тесно."
+    r.answers = [draft]
+    r.verdicts = ["OK"]
+    checked = []
+
+    async def check(text, env, *, timeout=3):
+        checked.append((text, timeout))
+        return allowed
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", check)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token, opening_history=(), draft_only=True
+    ))
+
+    assert checked == [(draft, 7)]
+    assert result == (draft if allowed else False)
+    assert r.sent == []

@@ -606,7 +606,11 @@ async def _comment(bot, env: dict, home: Path, discord, message, *, passive=None
                     body = {**body, "messages": [{**msgs[0], "content": msgs[0]["content"] + "\n" + feedback}, *msgs[1:]]}
         if reply and active() and rubi_active:
             reply = redact(reply, env)
-            if not await reply_allowed(reply, env):
+            if autonomous:
+                approved = await reply_allowed(reply, env, timeout=7)
+            else:
+                approved = await reply_allowed(reply, env)
+            if not approved:
                 return False
         if reply and active():
             if draft_only:
