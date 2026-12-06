@@ -80,8 +80,8 @@ fi
 # Выкатка пишет от root в папку, которую контролирует процесс бота (uid 10000). Если бот взломан и подложил
 # символическую ссылку вместо файла или папки, root записал бы по ней куда угодно. Поэтому: ссылка — стоп;
 # все записи — во временный файл (mktemp) с заменой через mv; код плагина копируется без ссылок.
-ssh -i "$KEY" "root@$IP" "[ -L $DATA ] && exit 1; for p in $DATA/.env $DATA/SOUL.md $DATA/config.yaml $DATA/plugins $DATA/plugins/barman; do [ -L \$p ] && exit 1; done; [ ! -e $DATA/.env ] || [ -f $DATA/.env ]" \
-  || { echo "Ссылка вместо файла или папки в $DATA (.env, SOUL.md, config.yaml, plugins) — выкатка остановлена, проверь сервер"; exit 1; }
+ssh -i "$KEY" "root@$IP" "[ -L $DATA ] && exit 1; for p in $DATA/.env $DATA/SOUL.md $DATA/VOICE_SOUL.md $DATA/config.yaml $DATA/plugins $DATA/plugins/barman; do [ -L \$p ] && exit 1; done; for p in $DATA/.env $DATA/VOICE_SOUL.md; do [ ! -e \$p ] || [ -f \$p ] || exit 1; done" \
+  || { echo "Ссылка или неподходящий тип файла в $DATA (.env, SOUL.md, VOICE_SOUL.md, config.yaml, plugins) — выкатка остановлена, проверь сервер"; exit 1; }
 rsync -a --no-links --delete --exclude '__pycache__' -e "ssh -i $KEY" "$REPO/barman/" "root@$IP:$DATA/plugins/barman/"
 set_env() {  # KEY=... в .env: новый файл через mktemp, владелец — бот, затем mv поверх (по ссылкам не пишем)
   ssh -i "$KEY" "root@$IP" "f=$DATA/.env; n=\$(mktemp $DATA/.env.XXXXXX) && { grep -v '^$1=' \$f 2>/dev/null; echo $1=$2; } > \$n && chmod 600 \$n && chown 10000:10000 \$n && mv -f \$n \$f"
@@ -135,6 +135,17 @@ set_env BARMAN_COMMENT_USERS "${CUSERS:-0}"
 [ -z "$CCHANCE" ] || set_env BARMAN_COMMENT_CHANCE "$CCHANCE"
 [ -z "$CCOOL" ] || set_env BARMAN_COMMENT_COOLDOWN_MIN "$CCOOL"
 if [ -n "$SOUL_FILE" ]; then
+  # Руби меняет только текст: сохраняем прежний профиль голоса до замены SOUL.
+  if [ "$SOUL" = rubi ]; then
+    ssh -i "$KEY" "set -e; if [ -f $DATA/SOUL.md ]; then
+      n=\$(mktemp $DATA/.voice-soul.XXXXXX)
+      trap 'rm -f \"\$n\"' EXIT
+      docker exec -u 10000 $CT cat /opt/data/SOUL.md > \$n
+      if ! grep -Fxq '## Рамки Руби в Discord' \$n; then
+        chmod 644 \$n && chown 10000:10000 \$n && mv -f \$n $DATA/VOICE_SOUL.md
+      fi
+    fi"
+  fi
   ssh -i "$KEY" "root@$IP" "n=\$(mktemp $DATA/.soul.XXXXXX) && cat > \$n && chmod 644 \$n && chown 10000:10000 \$n && mv -f \$n $DATA/SOUL.md" < "$SOUL_FILE"
   rm -f "$SOUL_FILE"
   echo "Личность: $SOUL"

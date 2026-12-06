@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from .chat import ChatPolicy, clean_answer, redact
 from .dialogue import DialogueMemory
 from .identity import SELF_REFERENCE_RULE
+from .rubi_discord import SAFE_REPLY, is_rubi_soul, reply_allowed
 from .common_context import bot_mentioned,strip_bot_mentions
 
 log = logging.getLogger(__name__)
@@ -156,7 +157,9 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
                         if time.monotonic()-last_reply.get(key,float('-inf'))>=180 or not history:return
                         if await (assess or assess_continuation)(clean(text),history,env) is not True:return
                     if context and not direct and context.snapshots and not await context.fresh():return
-                    soul=clean((Path(home)/'SOUL.md').read_text())
+                    raw_soul = (Path(home) / "SOUL.md").read_text(encoding="utf-8")
+                    rubi_active = is_rubi_soul(raw_soul)
+                    soul = clean(raw_soul)
                     from .skills import authorize_skills
                     skills_session=authorize_skills(message,env,Path(home),scope_guild=scope_guild,destination=target,
                         fresh=context.fresh if context and context.snapshots else None)
@@ -174,6 +177,7 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
                         # Its delivery adapter cannot publish in the original channel.
                         proxy=SimpleNamespace(id=message.id,reply=deliver)
                         options={'history':history,'soul_text':soul}
+                        if rubi_active:options['rubi_active']=True
                         if skills_session:options['skills_session']=skills_session
                         if context and context.rows:options['conversation_context']=context.render()
                         reply=await (search or answer_owner)(proxy,clean(text),env,Path(home),**options)
@@ -185,8 +189,12 @@ def install_routed_chat(bot,env,home,*,generate=None,search=None,assess=None):
                         reply=await generate(clean(text),history,soul,env) if generate else await generate_reply(
                             clean(text),history,soul,env,skills_session=skills_session)
                         if not isinstance(reply,str) or not reply.strip():return
-                        await deliver(clean_answer(redact(reply,env)))
-                        if skills_session:await skills_session.save(skills_session.proposal)
+                        outgoing = clean_answer(redact(reply, env))
+                        approved = not rubi_active or await reply_allowed(outgoing, env)
+                        if not approved:
+                            outgoing = reply = SAFE_REPLY
+                        await deliver(outgoing)
+                        if skills_session and approved:await skills_session.save(skills_session.proposal)
                     if not isinstance(reply,str) or not reply.strip():return
                     memory.remember(key,clean(text),clean(reply))
                     last_reply[key]=time.monotonic()
