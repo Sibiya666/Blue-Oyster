@@ -49,6 +49,7 @@ AICH="${BARMAN_AI_CHANNELS:-}"
 SOUL="${BARMAN_SOUL:-}"
 EMOJI="${BARMAN_EMOJI:-}"
 AIMODEL="${BARMAN_AI_MODEL:-}"
+SEARCHMODEL="${BARMAN_SEARCH_MODEL:-}"
 CUSERS="${BARMAN_COMMENT_USERS:-}"
 CCHANCE="${BARMAN_COMMENT_CHANCE:-}"
 CCOOL="${BARMAN_COMMENT_COOLDOWN_MIN:-}"
@@ -57,7 +58,7 @@ case "$CH" in *[!0-9]*) echo "BARMAN_ROLES_CHANNEL — число (ID канал
 case "$DCH" in off) ;; *[!0-9]*) echo "BARMAN_DIGEST_CHANNEL — ID канала или off"; exit 1 ;; esac
 case "$DUSER" in *[!A-Za-z0-9_.]*) echo "BARMAN_DIGEST_USER — имя пользователя Discord (буквы, цифры, _ .)"; exit 1 ;; esac
 TEXT_FALLBACK="${BARMAN_TEXT_FALLBACK:-}"
-case "$DMODEL$AIMODEL$TEXT_FALLBACK" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL — id модели OpenRouter"; exit 1 ;; esac
+case "$DMODEL$AIMODEL$SEARCHMODEL$TEXT_FALLBACK" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL / BARMAN_SEARCH_MODEL — id модели OpenRouter"; exit 1 ;; esac
 case "$AIUSERS$AICH$CUSERS" in *[!0-9,]*) echo "BARMAN_AI_USERS / BARMAN_AI_CHANNELS / BARMAN_COMMENT_USERS — ID через запятую"; exit 1 ;; esac
 case "$SEARCHOWNER" in *[!0-9]*) echo "BARMAN_SEARCH_OWNER — один Discord user ID"; exit 1 ;; esac
 case "$SEARCHUSERS" in *[!0-9,]*|,*|*,|*,,*) echo "BARMAN_SEARCH_USERS — Discord user ID через запятую"; exit 1 ;; esac
@@ -81,8 +82,8 @@ fi
 # Выкатка пишет от root в папку, которую контролирует процесс бота (uid 10000). Если бот взломан и подложил
 # символическую ссылку вместо файла или папки, root записал бы по ней куда угодно. Поэтому: ссылка — стоп;
 # все записи — во временный файл (mktemp) с заменой через mv; код плагина копируется без ссылок.
-ssh -i "$KEY" "root@$IP" "[ -L $DATA ] && exit 1; for p in $DATA/.env $DATA/SOUL.md $DATA/config.yaml $DATA/plugins $DATA/plugins/barman; do [ -L \$p ] && exit 1; done; [ ! -e $DATA/.env ] || [ -f $DATA/.env ]" \
-  || { echo "Ссылка вместо файла или папки в $DATA (.env, SOUL.md, config.yaml, plugins) — выкатка остановлена, проверь сервер"; exit 1; }
+ssh -i "$KEY" "root@$IP" "[ -L $DATA ] && exit 1; for p in $DATA/.env $DATA/SOUL.md $DATA/VOICE_SOUL.md $DATA/config.yaml $DATA/plugins $DATA/plugins/barman; do [ -L \$p ] && exit 1; done; for p in $DATA/.env $DATA/VOICE_SOUL.md; do [ ! -e \$p ] || [ -f \$p ] || exit 1; done" \
+  || { echo "Ссылка или неподходящий тип файла в $DATA (.env, SOUL.md, VOICE_SOUL.md, config.yaml, plugins) — выкатка остановлена, проверь сервер"; exit 1; }
 rsync -a --no-links --delete --exclude '__pycache__' -e "ssh -i $KEY" "$REPO/barman/" "root@$IP:$DATA/plugins/barman/"
 set_env() {  # KEY=... в .env: новый файл через mktemp, владелец — бот, затем mv поверх (по ссылкам не пишем)
   ssh -i "$KEY" "root@$IP" "f=$DATA/.env; n=\$(mktemp $DATA/.env.XXXXXX) && { grep -v '^$1=' \$f 2>/dev/null; echo $1=$2; } > \$n && chmod 600 \$n && chown 10000:10000 \$n && mv -f \$n \$f"
@@ -120,10 +121,12 @@ if [ -n "$TEXT_FALLBACK" ]; then
     set_env BARMAN_VOICE_CHAT_MODEL "${VOICE_MODEL:-anthropic/claude-haiku-5.5}"
   fi
   set_env BARMAN_TEXT_FALLBACK "$TEXT_FALLBACK"
-  set_env BARMAN_SEARCH_MODEL "$AIMODEL"
+  set_env BARMAN_SEARCH_MODEL "${SEARCHMODEL:-$AIMODEL}"
   DMODEL="$AIMODEL"
   hermes_set model.provider openrouter
   ssh -i "$KEY" "root@$IP" "docker exec -u 10000 $CT hermes config set --force fallback_providers '[{\"provider\":\"openrouter\",\"model\":\"$TEXT_FALLBACK\"}]' >/dev/null"
+elif [ -n "$SEARCHMODEL" ]; then
+  set_env BARMAN_SEARCH_MODEL "$SEARCHMODEL"
 fi
 set_env DISCORD_COMMAND_SYNC_POLICY off
 set_env DISCORD_AUTO_THREAD false
@@ -150,6 +153,17 @@ set_env BARMAN_COMMENT_USERS "${CUSERS:-0}"
 [ -z "$CCHANCE" ] || set_env BARMAN_COMMENT_CHANCE "$CCHANCE"
 [ -z "$CCOOL" ] || set_env BARMAN_COMMENT_COOLDOWN_MIN "$CCOOL"
 if [ -n "$SOUL_FILE" ]; then
+  # Руби меняет только текст: сохраняем прежний профиль голоса до замены SOUL.
+  if [ "$SOUL" = rubi ]; then
+    ssh -i "$KEY" "set -e; if [ -f $DATA/SOUL.md ]; then
+      n=\$(mktemp $DATA/.voice-soul.XXXXXX)
+      trap 'rm -f \"\$n\"' EXIT
+      docker exec -u 10000 $CT cat /opt/data/SOUL.md > \$n
+      if ! grep -Fxq '## Рамки Руби в Discord' \$n; then
+        chmod 644 \$n && chown 10000:10000 \$n && mv -f \$n $DATA/VOICE_SOUL.md
+      fi
+    fi"
+  fi
   ssh -i "$KEY" "root@$IP" "n=\$(mktemp $DATA/.soul.XXXXXX) && cat > \$n && chmod 644 \$n && chown 10000:10000 \$n && mv -f \$n $DATA/SOUL.md" < "$SOUL_FILE"
   rm -f "$SOUL_FILE"
   echo "Личность: $SOUL"

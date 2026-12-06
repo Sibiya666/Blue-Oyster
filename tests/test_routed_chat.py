@@ -234,3 +234,22 @@ def test_real_continuation_classifier_rejects_ambiguous_or_broken_decisions(monk
         ClientSession=lambda **kwargs:Context(NS(post=post)),ClientTimeout=lambda **kwargs:None))
     assert asyncio.run(assess_continuation('а открытая бета?',[],{'OPENROUTER_API_KEY':'test-key'})) is expected
     assert 'tools' not in posts[0]['json']
+
+
+@pytest.mark.parametrize("verdict", [True, False])
+def test_rubi_in_text_only_room_keeps_search_disabled(tmp_path, monkeypatch, verdict):
+    from pathlib import Path
+
+    r = runtime(tmp_path, search_users="7")
+    soul = Path("persona/SOUL.rubi.md").read_text()
+    (tmp_path / "SOUL.md").write_text(soul)
+
+    async def allow(text, env):
+        assert text == "Привет. Что наливаем?"
+        return verdict
+
+    monkeypatch.setattr("barman.routed_chat.reply_allowed", allow)
+    asyncio.run(r.listeners["on_message"](r.message))
+    assert len(r.calls) == 1 and not r.search_calls
+    expected = "Привет. Что наливаем?" if verdict else "Давай без такого. О чём ещё поговорим?"
+    assert r.sent == [(30, expected)]

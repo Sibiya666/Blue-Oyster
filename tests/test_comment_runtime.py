@@ -379,3 +379,88 @@ def test_text_model_pair_reaches_generator_and_editor(runtime):
                                 passive=Session(datetime.now(timezone.utc) + timedelta(minutes=5))))
     assert all(call['json']['models'] == ['moonshotai/kimi-k3.1-pro', 'backup'] for call in r.requests)
     assert all(call['json']['reasoning'] == {'enabled': False} for call in r.requests)
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_rubi_banter_turns_the_nickname_without_bypassing_moderation(runtime, monkeypatch, allowed):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.message.content = "ну ты и писька)))"
+    r.env["BARMAN_COMMENT_MODEL"] = "moonshotai/kimi-k3.1-pro"
+    r.env["BARMAN_TEXT_FALLBACK"] = "deepseek/deepseek-v4.1-flash-1017"
+    r.answers = ["Жюри по прозвищам сегодня явно без кворума."]
+    r.verdicts = ["OK"]
+    moderated = []
+
+    async def check(text, env):
+        moderated.append(text)
+        return allowed
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", check)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5), level=3)
+    asyncio.run(barman._comment(r.bot, r.env, r.home, r.discord, r.message, passive=token))
+
+    assert len(r.requests) == 2
+    assert all(req["json"].get("model") == "anthropic/claude-haiku-5.5" for req in r.requests)
+    assert "Не цитируй прозвище" in r.requests[0]["json"]["messages"][0]["content"]
+    assert moderated == ["Жюри по прозвищам сегодня явно без кворума."]
+    assert r.sent == (moderated if allowed else [])
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_rubi_opening_gives_moderation_time_without_bypassing_it(runtime, monkeypatch, allowed):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.env["BARMAN_COMMENT_MODEL"] = "moonshotai/kimi-k3.1-pro"
+    r.env["BARMAN_TEXT_FALLBACK"] = "deepseek/deepseek-v4.1-flash-1017"
+    draft = "Подвинь трон. Кассиру тесно."
+    r.answers = [draft]
+    r.verdicts = ["OK"]
+    checked = []
+
+    async def check(text, env, *, timeout=3):
+        checked.append((text, timeout))
+        return allowed
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", check)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token, opening_history=(), draft_only=True
+    ))
+
+    assert checked == [(draft, 7)]
+    assert all(req["json"].get("model") == "anthropic/claude-haiku-5.5" for req in r.requests)
+    assert result == (draft if allowed else False)
+    assert r.sent == []
+
+
+def test_rubi_improvises_an_opening_without_fresh_remarks(runtime, monkeypatch):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
+    r.message.content = ""
+    r.message.timer_lines = []
+    draft = "Ставлю кружку: твой следующий довод опоздает."
+    r.answers = [draft]
+    r.verdicts = ["OK"]
+    moderated = []
+
+    async def check(text, env, *, timeout):
+        moderated.append(text)
+        return True
+
+    monkeypatch.setattr("barman.rubi_discord.reply_allowed", check)
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5), level=3)
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token, opening_history=(), draft_only=True
+    ))
+
+    messages = r.requests[0]["json"]["messages"]
+    assert "Импровизируй" in messages[0]["content"]
+    assert messages[1]["content"] == "Начни свободную дружескую пикировку."
+    assert result == draft and moderated == [draft] and r.sent == []

@@ -29,7 +29,7 @@ def test_parse_emoji_empty_is_empty():
     assert parse_emoji(" peka=1 , omsk=2 ") == {"peka": "1", "omsk": "2"}
 
 
-@pytest.mark.parametrize("name", ["sibiya", "fidel", "angmar", "drakonia", "malfoy", "yennefer"])
+@pytest.mark.parametrize("name", ["sibiya", "fidel", "angmar", "drakonia", "malfoy", "rubi", "yennefer"])
 def test_persona_uses_only_placeholders_and_core_rules(name):
     """В публичном репо — без ID эмодзи: только заглушки {{emoji:…}}. И у каждой личности есть неизменные правила."""
     import re
@@ -47,7 +47,7 @@ def test_persona_uses_only_placeholders_and_core_rules(name):
 
 def test_every_persona_file_is_covered():
     from pathlib import Path
-    assert sorted(p.stem.split(".", 1)[1] for p in Path("persona").glob("SOUL.*.md")) == ["angmar", "drakonia", "fidel", "malfoy", "sibiya", "yennefer"]
+    assert sorted(p.stem.split(".", 1)[1] for p in Path("persona").glob("SOUL.*.md")) == ["angmar", "drakonia", "fidel", "malfoy", "rubi", "sibiya", "yennefer"]
 
 
 def test_drakonia_is_clean_and_not_a_franchise_copy():

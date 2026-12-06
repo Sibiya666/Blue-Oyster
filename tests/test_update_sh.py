@@ -13,7 +13,7 @@ echo "docker $*" >> "$LOG"
 case "$1" in
   inspect) [ "$2" = barmen ] && { echo sha256:IMG; exit 0; }; [ -f "$STATE/$2" ] && exit 0; exit 1 ;;
   run) n=$(echo "$*" | sed -E 's/.*--name ([^ ]+).*/\\1/'); touch "$STATE/$n"; exit 0 ;;
-  exec) case "$*" in *"chat-policy-probe"*) exit "${FAIL_CHAT_PROBE:-0}" ;; *"python3 -"*) [ -n "$STALE_IDS" ] && echo "$STALE_IDS"; exit 0 ;; esac
+  exec) case "$*" in *"chat-policy-probe"*) exit "${FAIL_CHAT_PROBE:-0}" ;; *"cat /opt/data/SOUL.md"*) cat "$BARMAN_DATA/SOUL.md"; exit $? ;; *"python3 -"*) [ -n "$STALE_IDS" ] && echo "$STALE_IDS"; exit 0 ;; esac
     shift 6
     if [ "$1" = set ]; then shift; [ "$1" = --force ] && shift; echo "$1=$2" >> "$CFG"; fi
     if [ "$1" = get ]; then grep "^$2=" "$CFG" | tail -1 | cut -d= -f2-; fi ;;
@@ -139,7 +139,7 @@ def _prod(fake):
     return tmp, env, Path(env["BARMAN_PROD_DATA"])
 
 
-@pytest.mark.parametrize("name", [".env", "SOUL.md", "config.yaml", "plugins", "plugins/barman"])
+@pytest.mark.parametrize("name", [".env", "SOUL.md", "VOICE_SOUL.md", "config.yaml", "plugins", "plugins/barman"])
 def test_refuses_when_data_path_is_a_symlink(fake, name):
     tmp, env, prod = _prod(fake)
     victim = tmp / "root_secret"
@@ -215,3 +215,27 @@ def test_deploy_ignores_garbage_session_ids(fake):
     r = _run(env, BARMAN_DATA=str(prod), BARMAN_SOUL="drakonia", STALE_IDS="x;touch_pwned $(id)")
     assert r.returncode == 0, r.stdout + r.stderr
     assert not any("sessions delete" in l for l in (tmp / "log").read_text().splitlines())
+
+
+def test_rubi_switch_preserves_voice_and_refreshes_text_sessions(fake):
+    tmp, env = fake
+    data = tmp / "prod"
+    (data / "SOUL.md").write_text("Прежняя личность голоса\n")
+    for _ in range(2):
+        result = _run(env, BARMAN_DATA=str(data), BARMAN_SOUL="rubi", STALE_IDS="old_discord")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Ты — Руби" in (data / "SOUL.md").read_text()
+        assert (data / "VOICE_SOUL.md").read_text() == "Прежняя личность голоса\n"
+    assert "hermes sessions delete old_discord --yes" in (tmp / "log").read_text()
+
+
+def test_deploy_supports_separate_search_model(fake):
+    tmp, env = fake
+    data = tmp / "prod"
+    result = _run(env, BARMAN_DATA=str(data), BARMAN_AI_MODEL="moonshotai/kimi-k3.1-pro",
+                  BARMAN_SEARCH_MODEL="anthropic/claude-haiku-5.5",
+                  BARMAN_TEXT_FALLBACK="deepseek/deepseek-v4.1-flash-1017")
+    assert result.returncode == 0, result.stdout + result.stderr
+    dotenv = (data / ".env").read_text().splitlines()
+    assert "BARMAN_COMMENT_MODEL=moonshotai/kimi-k3.1-pro" in dotenv
+    assert "BARMAN_SEARCH_MODEL=anthropic/claude-haiku-5.5" in dotenv
