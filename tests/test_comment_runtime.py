@@ -31,7 +31,9 @@ def runtime(tmp_path,monkeypatch):
         def raise_for_status(self):pass
         async def json(self):
             if state.expire_during_response:state.expired=True
-            return {'choices':[{'finish_reason':state.finish,'message':{'content':'Одна фраза. Вторая. Лишняя третья.'}}]}
+            content = (state.responses.pop(0) if getattr(state, 'responses', None)
+                       else 'Одна фраза. Вторая. Лишняя третья.')
+            return {'choices':[{'finish_reason':state.finish,'message':{'content':content}}]}
     class Session:
         def __init__(self,*args,**kwargs):pass
         async def __aenter__(self):return self
@@ -137,16 +139,16 @@ def test_opening_can_be_generated_without_publishing_until_timer(runtime):
 
 
 @pytest.mark.parametrize("opening", [None, ()])
-def test_rubi_banter_uses_haiku_and_checks_the_reply(runtime, monkeypatch, opening):
+def test_rubi_banter_uses_kimi_with_deepseek_fallback_and_checks_the_reply(runtime, monkeypatch, opening):
     from barman.passive import Session
 
     r = runtime
     (r.home / "SOUL.md").write_text("Ты — Руби.\n## Рамки Руби в Discord\n")
-    r.env["BARMAN_COMMENT_MODEL"] = "moonshotai/kimi-k3.1-pro"
+    r.env["BARMAN_COMMENT_MODEL"] = "anthropic/claude-haiku-5.5"
     checks = []
 
-    async def allow(text, env, *, timeout=3):
-        checks.append((text, timeout))
+    async def allow(text, env, *, timeout=3, recent_openings=(), banter=False):
+        checks.append((text, timeout, banter))
         return True
 
     monkeypatch.setattr("barman.rubi_discord.reply_allowed", allow)
@@ -156,8 +158,31 @@ def test_rubi_banter_uses_haiku_and_checks_the_reply(runtime, monkeypatch, openi
     ))
 
     body = r.requests[0]["json"]
-    assert body["model"] == "anthropic/claude-haiku-5.5"
-    assert checks == [(result, 3 if opening is None else 7)]
+    assert body["models"] == ["moonshotai/kimi-k3.1-pro", "deepseek/deepseek-v4.1-flash-1017"]
+    assert "model" not in body
+    assert checks == [(result, 7, True)]
     if opening is not None:
         assert "Импровизируй" in body["messages"][0]["content"]
     assert not r.sent
+
+
+def test_rubi_opening_suppresses_a_rephrased_joke_with_the_same_premise(runtime):
+    from barman.passive import Session
+
+    r = runtime
+    (r.home / 'SOUL.md').write_text('Ты — Руби.\n## Рамки Руби в Discord\n')
+    r.responses = ['Наконец-то нашёл выход из королевства дивана.', '{"allow": false}']
+    token = Session(datetime.now(timezone.utc) + timedelta(minutes=5))
+    result = asyncio.run(barman._comment(
+        r.bot, r.env, r.home, r.discord, r.message, passive=token,
+        opening_history=('Ой, кто вспомнил дорогу! Диван отпустил?',)
+    ))
+    generation, check = [request['json'] for request in r.requests]
+    assert check['models'] == generation['models']
+    context = json.loads(generation['messages'][1]['content'])
+    verdict_input = json.loads(check['messages'][1]['content'])
+    assert verdict_input['recent_openings'] == context['recent_openings']
+    assert 'даже другими словами' in check['messages'][0]['content']
+    assert verdict_input['candidate'] == 'Наконец-то нашёл выход из королевства дивана.'
+    assert result is False
+    assert r.sent == []

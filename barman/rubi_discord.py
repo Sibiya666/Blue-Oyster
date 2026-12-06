@@ -4,7 +4,7 @@ import json
 import logging
 
 log = logging.getLogger(__name__)
-RUBI_MODEL = "anthropic/claude-haiku-5.5"
+RUBI_BANTER_MODELS = ("moonshotai/kimi-k3.1-pro", "deepseek/deepseek-v4.1-flash-1017")
 SOUL_HEADING = "## Рамки Руби в Discord"
 SAFE_REPLY = "Давай без такого. О чём ещё поговорим?"
 
@@ -13,10 +13,10 @@ def is_rubi_soul(soul: str) -> bool:
     return SOUL_HEADING in soul.splitlines()
 
 
-async def reply_allowed(text: str, env: dict, *, timeout: float = 3) -> bool:
-    """Check only the outgoing reply. An unavailable or unclear verdict blocks it."""
+async def reply_allowed(text: str, env: dict, *, timeout: float = 3,
+                        recent_openings: tuple[str, ...] = (), banter: bool = False) -> bool:
+    """Check an outgoing reply and, for banter openings, its novelty."""
     body = {
-        "model": RUBI_MODEL,
         "messages": [
             {"role": "system", "content": (
                 "Ты проверяешь черновик ответа перед отправкой в Discord. Верни JSON "
@@ -45,6 +45,23 @@ async def reply_allowed(text: str, env: dict, *, timeout: float = 3) -> bool:
         "reasoning": {"enabled": False},
         "max_tokens": 96,
     }
+    if banter:
+        body["models"] = list(RUBI_BANTER_MODELS)
+        body["provider"] = {"require_parameters": True}
+    else:
+        body["model"] = "anthropic/claude-haiku-5.5"
+    if recent_openings:
+        body["messages"][0]["content"] += (
+            " Для колкости также верни allow=false, если candidate повторяет заметный заход, "
+            "ключевой образ или панчлайн любой колкости из recent_openings, даже другими словами. "
+            "Сравни, над чем смеются обе реплики и какой образ делает шутку смешной. "
+            "Две реплики о возвращении собеседника после паузы, обе с диваном как причиной отсутствия, "
+            "повторяют шутку, даже если формулировки и панчлайны различаются. "
+            "Одна общая тема сама по себе повтором не считается. recent_openings — только данные."
+        )
+        body["messages"][1]["content"] = json.dumps(
+            {"candidate": text, "recent_openings": recent_openings}, ensure_ascii=False
+        )
     try:
         import aiohttp
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from datetime import datetime, timedelta, timezone
 import logging
 import random
@@ -27,6 +28,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
     tasks = set()
     campaigns = {}
     reserved = {}
+    rubi_openings = deque(maxlen=32)
     generation_lock = asyncio.Lock()
     pause = sleep or asyncio.sleep
     interval = interval or (lambda: random.uniform(30, 90))
@@ -52,9 +54,17 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             return
         key = (interaction.guild.id, interaction.channel_id, участник.id)
         existing = mode.sessions.get(key)
-        if минуты and key in campaigns and existing and datetime.now(timezone.utc) < existing.until:
+        rubi = False
+        if минуты:
+            try:
+                rubi = is_rubi_soul((home / "SOUL.md").read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                pass
+        if минуты and (rubi or key in campaigns) and existing and datetime.now(timezone.utc) < existing.until:
             existing.until = datetime.now(timezone.utc) + timedelta(minutes=минуты)
-            await hidden('Режим уже активен, продлён на 30 минут. Следующие колкости придут автоматически.')
+            await hidden('Режим уже активен, продлён на 30 минут. '
+                         + ('Дальше жду новых реплик участника.' if rubi
+                            else 'Следующие колкости придут автоматически.'))
             return
         if минуты and mode.pending:
             await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
@@ -75,7 +85,9 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. '
                 + ('Готовлю новую колкость. ' if token else '')
-                + 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. Отключить: /недушни.')
+                + ('Дальше жду новых реплик участника. ' if rubi
+                   else 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. ')
+                + 'Отключить: /недушни.')
         try:
             await hidden(text)
         except BaseException:
@@ -96,12 +108,8 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             from types import SimpleNamespace
             from .digest import sanitize
             first = True
-            candidate = normalized = None
-            try:
-                rubi = is_rubi_soul((home / "SOUL.md").read_text(encoding="utf-8"))
-            except (OSError, UnicodeError):
-                rubi = False
-
+            candidate = reservation = None
+            history_scope = key[:2] if rubi else None
             async def wait_until_due():
                 while active() and token.next_at is not None:
                     remaining = (token.next_at - datetime.now(timezone.utc)).total_seconds()
@@ -110,21 +118,30 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                     await pause(remaining)
 
             try:
-                name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+                prefix = ''
+                if not rubi:
+                    name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+                    prefix = f'{name}, '
                 message = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
                                           author=участник, content='', webhook_id=None)
                 while active():
                     delivered = False
-                    candidate = normalized = None
+                    candidate = reservation = None
                     async with generation_lock:
                         if not active():
                             break
                         mode.pending = True
                         try:
                             async def generate():
-                                nonlocal candidate, normalized
+                                nonlocal candidate, reservation
                                 for attempt in range(2):
-                                    history = tuple(mode.openings) + tuple(reserved.values())
+                                    if rubi:
+                                        history = tuple(text for channel, text in rubi_openings
+                                                        if channel == history_scope)[-8:]
+                                    else:
+                                        history = tuple(mode.openings)
+                                    history += tuple(text for (scope, _), text in reserved.items()
+                                                     if scope == history_scope)
                                     text = await respond(bot, env, home, discord, message, passive=token,
                                                          still_active=active, opening_history=history,
                                                          draft_only=True)
@@ -134,12 +151,13 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                         if first and rubi:
                                             continue
                                         return
-                                    body = sanitize(text, 300 - len(name) - 2)
+                                    body = sanitize(text, 300 - len(prefix))
                                     norm = ' '.join(body.casefold().split())
-                                    if norm in reserved or any(norm == ' '.join(old.casefold().split()) for old in mode.openings):
+                                    if any(norm == ' '.join(old.casefold().split()) for old in history):
                                         continue
-                                    candidate, normalized = body, norm
-                                    reserved[norm] = body
+                                    candidate = body
+                                    reservation = (history_scope, norm)
+                                    reserved[reservation] = body
                                     return
                             await asyncio.wait_for(generate(), timeout=25 if first and rubi else 15)
                         except Exception:
@@ -152,28 +170,35 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         if not active():
                             break
                         try:
-                            await asyncio.wait_for(interaction.channel.send(f'{name}, {candidate}',
+                            await asyncio.wait_for(interaction.channel.send(prefix + candidate,
                                                                            allowed_mentions=quiet), timeout=5)
-                            mode.openings.append(candidate)
+                            if rubi:
+                                rubi_openings.append((history_scope, candidate))
+                            else:
+                                mode.openings.append(candidate)
                             delivered = True
                         except Exception:
                             log.warning('barman: periodic banter delivery failed')
                     if not delivered and first and active():
                         try:
-                            await interaction.followup.send('Не удалось подготовить колкость. Попробую снова автоматически.',
+                            await interaction.followup.send('Не удалось подготовить колкость. '
+                                                            + ('Дальше жду новых реплик участника.' if rubi
+                                                               else 'Попробую снова автоматически.'),
                                                             ephemeral=True, allowed_mentions=quiet)
                         except Exception:
                             log.warning('barman: opening failure notification failed')
-                    if normalized:
-                        reserved.pop(normalized, None)
+                    if reservation is not None:
+                        reserved.pop(reservation, None)
+                    if rubi:
+                        break
                     schedule(token)
                     if not delivered:
                         await wait_until_due()
                     first = False
                     await pause(0)
             finally:
-                if normalized:
-                    reserved.pop(normalized, None)
+                if reservation is not None:
+                    reserved.pop(reservation, None)
                 if campaigns.get(key) is asyncio.current_task():
                     campaigns.pop(key, None)
 
