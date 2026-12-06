@@ -49,6 +49,7 @@ AICH="${BARMAN_AI_CHANNELS:-}"
 SOUL="${BARMAN_SOUL:-}"
 EMOJI="${BARMAN_EMOJI:-}"
 AIMODEL="${BARMAN_AI_MODEL:-}"
+SEARCHMODEL="${BARMAN_SEARCH_MODEL:-}"
 CUSERS="${BARMAN_COMMENT_USERS:-}"
 CCHANCE="${BARMAN_COMMENT_CHANCE:-}"
 CCOOL="${BARMAN_COMMENT_COOLDOWN_MIN:-}"
@@ -57,7 +58,7 @@ case "$CH" in *[!0-9]*) echo "BARMAN_ROLES_CHANNEL — число (ID канал
 case "$DCH" in off) ;; *[!0-9]*) echo "BARMAN_DIGEST_CHANNEL — ID канала или off"; exit 1 ;; esac
 case "$DUSER" in *[!A-Za-z0-9_.]*) echo "BARMAN_DIGEST_USER — имя пользователя Discord (буквы, цифры, _ .)"; exit 1 ;; esac
 TEXT_FALLBACK="${BARMAN_TEXT_FALLBACK:-}"
-case "$DMODEL$AIMODEL$TEXT_FALLBACK" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL — id модели OpenRouter"; exit 1 ;; esac
+case "$DMODEL$AIMODEL$SEARCHMODEL$TEXT_FALLBACK" in *[!A-Za-z0-9_.:/-]*) echo "BARMAN_DIGEST_MODEL / BARMAN_AI_MODEL / BARMAN_SEARCH_MODEL — id модели OpenRouter"; exit 1 ;; esac
 case "$AIUSERS$AICH$CUSERS" in *[!0-9,]*) echo "BARMAN_AI_USERS / BARMAN_AI_CHANNELS / BARMAN_COMMENT_USERS — ID через запятую"; exit 1 ;; esac
 case "$SEARCHOWNER" in *[!0-9]*) echo "BARMAN_SEARCH_OWNER — один Discord user ID"; exit 1 ;; esac
 case "$SEARCHUSERS" in *[!0-9,]*|,*|*,|*,,*) echo "BARMAN_SEARCH_USERS — Discord user ID через запятую"; exit 1 ;; esac
@@ -120,10 +121,12 @@ if [ -n "$TEXT_FALLBACK" ]; then
     set_env BARMAN_VOICE_CHAT_MODEL "${VOICE_MODEL:-anthropic/claude-haiku-5.5}"
   fi
   set_env BARMAN_TEXT_FALLBACK "$TEXT_FALLBACK"
-  set_env BARMAN_SEARCH_MODEL "$AIMODEL"
+  set_env BARMAN_SEARCH_MODEL "${SEARCHMODEL:-$AIMODEL}"
   DMODEL="$AIMODEL"
   hermes_set model.provider openrouter
   ssh -i "$KEY" "root@$IP" "docker exec -u 10000 $CT hermes config set --force fallback_providers '[{\"provider\":\"openrouter\",\"model\":\"$TEXT_FALLBACK\"}]' >/dev/null"
+elif [ -n "$SEARCHMODEL" ]; then
+  set_env BARMAN_SEARCH_MODEL "$SEARCHMODEL"
 fi
 set_env DISCORD_COMMAND_SYNC_POLICY off
 set_env DISCORD_AUTO_THREAD false

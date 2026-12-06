@@ -55,6 +55,7 @@ jobs:
       BARMAN_SOUL: ${{ secrets.TEST_BARMAN_SOUL }}
       BARMAN_EMOJI: ${{ secrets.TEST_BARMAN_EMOJI }}
       BARMAN_AI_MODEL: moonshotai/kimi-k3.1-pro
+      BARMAN_SEARCH_MODEL: anthropic/claude-haiku-5.5
       BARMAN_TEXT_FALLBACK: deepseek/deepseek-v4.1-flash-1017
       BARMAN_COMMENT_USERS: ${{ secrets.TEST_BARMAN_COMMENT_USERS }}
       BARMAN_COMMENT_CHANCE: ${{ secrets.TEST_BARMAN_COMMENT_CHANCE }}

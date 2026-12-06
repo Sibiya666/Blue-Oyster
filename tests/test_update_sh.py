@@ -227,3 +227,15 @@ def test_rubi_switch_preserves_voice_and_refreshes_text_sessions(fake):
         assert "Ты — Руби" in (data / "SOUL.md").read_text()
         assert (data / "VOICE_SOUL.md").read_text() == "Прежняя личность голоса\n"
     assert "hermes sessions delete old_discord --yes" in (tmp / "log").read_text()
+
+
+def test_deploy_supports_separate_search_model(fake):
+    tmp, env = fake
+    data = tmp / "prod"
+    result = _run(env, BARMAN_DATA=str(data), BARMAN_AI_MODEL="moonshotai/kimi-k3.1-pro",
+                  BARMAN_SEARCH_MODEL="anthropic/claude-haiku-5.5",
+                  BARMAN_TEXT_FALLBACK="deepseek/deepseek-v4.1-flash-1017")
+    assert result.returncode == 0, result.stdout + result.stderr
+    dotenv = (data / ".env").read_text().splitlines()
+    assert "BARMAN_COMMENT_MODEL=moonshotai/kimi-k3.1-pro" in dotenv
+    assert "BARMAN_SEARCH_MODEL=anthropic/claude-haiku-5.5" in dotenv
