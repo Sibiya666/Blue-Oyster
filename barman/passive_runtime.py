@@ -52,9 +52,17 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             return
         key = (interaction.guild.id, interaction.channel_id, участник.id)
         existing = mode.sessions.get(key)
-        if минуты and key in campaigns and existing and datetime.now(timezone.utc) < existing.until:
+        rubi = False
+        if минуты:
+            try:
+                rubi = is_rubi_soul((home / "SOUL.md").read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                pass
+        if минуты and (rubi or key in campaigns) and existing and datetime.now(timezone.utc) < existing.until:
             existing.until = datetime.now(timezone.utc) + timedelta(minutes=минуты)
-            await hidden('Режим уже активен, продлён на 30 минут. Следующие колкости придут автоматически.')
+            await hidden('Режим уже активен, продлён на 30 минут. '
+                         + ('Дальше жду новых реплик участника.' if rubi
+                            else 'Следующие колкости придут автоматически.'))
             return
         if минуты and mode.pending:
             await hidden('Уже готовлю колкость. Дождись ответа, затем запусти команду снова.')
@@ -75,7 +83,9 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
         text = ('Режим для выбранного участника в этом канале выключен.' if минуты == 0 else
                 f'Режим включён на {минуты} минут. '
                 + ('Готовлю новую колкость. ' if token else '')
-                + 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. Отключить: /недушни.')
+                + ('Дальше жду новых реплик участника. ' if rubi
+                   else 'Дальше — автоматически со случайными паузами 30–90 секунд, без пингов. ')
+                + 'Отключить: /недушни.')
         try:
             await hidden(text)
         except BaseException:
@@ -97,11 +107,6 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             from .digest import sanitize
             first = True
             candidate = normalized = None
-            try:
-                rubi = is_rubi_soul((home / "SOUL.md").read_text(encoding="utf-8"))
-            except (OSError, UnicodeError):
-                rubi = False
-
             async def wait_until_due():
                 while active() and token.next_at is not None:
                     remaining = (token.next_at - datetime.now(timezone.utc)).total_seconds()
@@ -110,7 +115,10 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                     await pause(remaining)
 
             try:
-                name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+                prefix = ''
+                if not rubi:
+                    name = discord.utils.escape_markdown(sanitize(getattr(участник, 'display_name', 'Гость'), 80))
+                    prefix = f'{name}, '
                 message = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
                                           author=участник, content='', webhook_id=None)
                 while active():
@@ -134,7 +142,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                         if first and rubi:
                                             continue
                                         return
-                                    body = sanitize(text, 300 - len(name) - 2)
+                                    body = sanitize(text, 300 - len(prefix))
                                     norm = ' '.join(body.casefold().split())
                                     if norm in reserved or any(norm == ' '.join(old.casefold().split()) for old in mode.openings):
                                         continue
@@ -152,7 +160,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                         if not active():
                             break
                         try:
-                            await asyncio.wait_for(interaction.channel.send(f'{name}, {candidate}',
+                            await asyncio.wait_for(interaction.channel.send(prefix + candidate,
                                                                            allowed_mentions=quiet), timeout=5)
                             mode.openings.append(candidate)
                             delivered = True
@@ -160,12 +168,16 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                             log.warning('barman: periodic banter delivery failed')
                     if not delivered and first and active():
                         try:
-                            await interaction.followup.send('Не удалось подготовить колкость. Попробую снова автоматически.',
+                            await interaction.followup.send('Не удалось подготовить колкость. '
+                                                            + ('Дальше жду новых реплик участника.' if rubi
+                                                               else 'Попробую снова автоматически.'),
                                                             ephemeral=True, allowed_mentions=quiet)
                         except Exception:
                             log.warning('barman: opening failure notification failed')
                     if normalized:
                         reserved.pop(normalized, None)
+                    if rubi:
+                        break
                     schedule(token)
                     if not delivered:
                         await wait_until_due()

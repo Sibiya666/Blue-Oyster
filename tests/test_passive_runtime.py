@@ -377,19 +377,43 @@ def test_timer_never_posts_after_expiry_or_scope_loss(runtime, reason):
 def test_rubi_retries_an_unsuitable_improvised_opening(runtime, rubi):
     r = runtime
     r.opening_replies[:] = [False, 'У стойки ставки: чей довод переживёт лёд?']
+    if rubi:
+        r.member.display_name = 'Гость с грубым ником'
     marker = '\n## Рамки Руби в Discord\n' if rubi else ''
     (r.home / 'SOUL.md').write_text('Личность Бармена' + marker)
 
     async def run():
         await r.command.callback(r.interaction, r.member)
-        await until(lambda: r.sleepers)
+        await until(lambda: r.sleepers or not r.bot._barman_passive_tasks)
         initial_calls = [call for call in r.opening_calls if not call['opening_history']]
         assert len(initial_calls) == (2 if rubi else 1)
         if rubi:
-            assert r.public == [('Fidel, У стойки ставки: чей довод переживёт лёд?',
+            assert r.public == [('У стойки ставки: чей довод переживёт лёд?',
                                  {'allowed_mentions': 'none'})]
         else:
             assert not r.public and 'не удалось' in r.sent[1][0].casefold()
         await r.stop.callback(r.interaction, r.member)
+
+    asyncio.run(run())
+
+
+def test_rubi_waits_for_a_new_message_after_opening(runtime):
+    r = runtime
+    (r.home / 'SOUL.md').write_text('Личность Бармена\n## Рамки Руби в Discord\n')
+
+    async def run():
+        await r.command.callback(r.interaction, r.member)
+        await until(lambda: len(r.public) == 1)
+        r.advance(300)
+        await asyncio.sleep(0)
+        assert len(r.opening_calls) == 1
+        assert len(r.public) == 1
+        await r.command.callback(r.interaction, r.member)
+        assert 'продлён' in r.sent[-1][0]
+        await r.bot.listeners['on_message'](r.msg)
+        await until(lambda: r.calls)
+        assert r.calls[0]['still_active']()
+        await r.stop.callback(r.interaction, r.member)
+        assert not r.calls[0]['still_active']()
 
     asyncio.run(run())
