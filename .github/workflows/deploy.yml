@@ -44,7 +44,7 @@ jobs:
       BARMAN_AI_CHANNELS: ${{ secrets.BARMAN_AI_CHANNELS }}
       BARMAN_SEARCH_OWNER: ${{ secrets.BARMAN_SEARCH_OWNER }}
       BARMAN_SEARCH_USERS: ${{ secrets.BARMAN_SEARCH_USERS }}
-      BARMAN_SOUL: ${{ secrets.BARMAN_SOUL }}
+      BARMAN_SOUL: rubi
       BARMAN_EMOJI: ${{ secrets.BARMAN_EMOJI }}
       BARMAN_AI_MODEL: moonshotai/kimi-k3.1-pro
       BARMAN_COMMENT_USERS: ${{ secrets.BARMAN_COMMENT_USERS }}  # необязательные: реплики без обращения
