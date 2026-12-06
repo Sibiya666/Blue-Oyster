@@ -69,6 +69,11 @@ class ChannelContext:
     channel: object=None
     created_at: object=None
 
+    # Hermes removes its user mention in place on gateway events only.
+    gateway_message_id: int | None = None
+    gateway_bot_id: int | None = None
+    gateway_edited_at: datetime | None = None
+
     def render(self):
         return json.dumps({'shared_channel_context':self.rows},ensure_ascii=False)
 
@@ -77,8 +82,15 @@ class ChannelContext:
             if self.created_at and (datetime.now(self.created_at.tzinfo)-self.created_at).total_seconds()>300:return False
             for mid,author,guild,channel,content,attachments in self.snapshots:
                 msg=await self.channel.fetch_message(mid)
+                current_content = msg.content
+                if mid == self.gateway_message_id:
+                    if getattr(msg, 'edited_at', None) != self.gateway_edited_at:
+                        return False
+                    if current_content != content:
+                        current_content = current_content.strip().replace(f'<@{self.gateway_bot_id}>', '').strip()
+                        current_content = current_content.replace(f'<@!{self.gateway_bot_id}>', '').strip()
                 if (_id(msg)!=mid or _id(msg.author)!=author or _id(msg.guild)!=guild or
-                    _id(msg.channel)!=channel or msg.content!=content or
+                    _id(msg.channel)!=channel or current_content!=content or
                     tuple(a.id for a in getattr(msg,'attachments',()))!=attachments):return False
             return True
         except Exception:return False

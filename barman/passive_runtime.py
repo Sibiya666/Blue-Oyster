@@ -9,6 +9,7 @@ import random
 import re
 
 from .passive import PassiveMode, REPLY_COOLDOWN
+from .rubi_discord import is_rubi_soul
 
 log = logging.getLogger(__name__)
 
@@ -157,6 +158,10 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
             from .digest import sanitize
             first = True
             candidate = normalized = None
+            try:
+                rubi = is_rubi_soul((home / "SOUL.md").read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                rubi = False
 
             async def wait_until_due():
                 while active() and token.next_at is not None:
@@ -186,12 +191,15 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                 message.timer_lines = []
                                 if not first and key in delayed:
                                     return
+                                retry_empty_opening = False
                                 try:
                                     message.timer_lines = await timer_context(
                                         message.channel, участник.id, token.used_id,
                                         before=getattr(interaction, "id", None) if first else None)
                                 except discord.HTTPException:
                                     log.info('barman: timer context unavailable')
+                                else:
+                                    retry_empty_opening = first and rubi and not message.timer_lines
                                 if not first and not message.timer_lines:
                                     return
                                 async with typing(message.channel):
@@ -200,7 +208,11 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                         text = await respond(bot, env, home, discord, message, passive=token,
                                                              still_active=active, opening_history=history,
                                                              draft_only=True)
-                                        if not isinstance(text, str) or not text.strip() or not active():
+                                        if not active():
+                                            return
+                                        if not isinstance(text, str) or not text.strip():
+                                            if retry_empty_opening:
+                                                continue
                                             return
                                         body = sanitize(text, 300 - len(name) - 2)
                                         norm = ' '.join(body.casefold().split())
@@ -209,7 +221,7 @@ def install_passive(bot, env, home, discord, respond, *, interval=None, sleep=No
                                         candidate, normalized = body, norm
                                         reserved[norm] = body
                                         return
-                            await asyncio.wait_for(generate(), timeout=15)
+                            await asyncio.wait_for(generate(), timeout=25 if first and rubi else 15)
                         except Exception:
                             log.warning('barman: periodic banter generation failed')
                         finally:

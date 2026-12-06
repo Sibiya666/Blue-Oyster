@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "Pillow>=10"]
+dev = ["pytest>=8", "Pillow>=10", "PyYAML>=6,<7"]
 voice = [
     "aiohttp>=3.9,<4",
     "discord.py[voice]==2.7.1",
