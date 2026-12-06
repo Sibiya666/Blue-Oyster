@@ -476,6 +476,10 @@ def install_chat_hooks(ctx, env: dict, home: Path, get_bot, *, answer=None):
                             from . import common_context
                             from .routed_chat import addressed, generate_reply
                             context=await common_context.collect_context(message,bot,env)
+                            if context.snapshots and not contextual and mentioned:
+                                context.gateway_message_id = message.id
+                                context.gateway_bot_id = self_id
+                                context.gateway_edited_at = getattr(message, 'edited_at', None)
                             if context.snapshots and not await context.fresh():return
                             if contextual:
                                 direct=await addressed(message,bot)
